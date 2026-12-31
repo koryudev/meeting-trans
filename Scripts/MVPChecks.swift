@@ -117,7 +117,9 @@ struct MVPChecks {
             try await independentLanguages(store, resources: directory)
             let models = try TranscriptModels(mode: .automatic, directory: directory)
             try await microphoneLanguageCheck(models)
+            try await endOfUtteranceCheck(models)
             try await briefSpeechCheck(models)
+            try await noisyTurnCheck(models)
         case "engine":
             try await microphoneFilterCheck()
             try captureCheck()
@@ -790,6 +792,18 @@ struct MVPChecks {
         try check(replay.segments.map(\.text) == [expected] && both.drain().segments.isEmpty,
                   "Archive recognition uses the same model without reposting the live line")
         let raw = mic.flatMap(\.samples)
+        // Remove trailing synthetic silence before inserting controlled pauses.
+        let phrase = Array(raw.prefix((raw.lastIndex { abs($0) > 0.004 } ?? raw.count - 1) + 1))
+        for gapMS in [600, 800, 1_100] {
+            let paused = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese, gipformer: gip)
+            let audio = phrase + [Float](repeating: 0, count: gapMS * 48) + phrase
+            paused.receive(PCMChunk(source: .microphone, rate: 48_000, pts: 0, samples: audio))
+            await paused.finish()
+            let texts = paused.drain().segments.map(\.text)
+            let wanted = gapMS < 1_000 ? [expected + " " + expected] : [expected, expected]
+            try check(texts == wanted, "VI pause of \(gapMS) ms must preserve both onsets. Got \(texts)")
+        }
+        print("PASS VI resumes after 600/800 ms and splits after 1100 ms without moving the next word")
         let quiet = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese, gipformer: gip)
         quiet.receive(PCMChunk(source: .microphone, rate: 48_000, pts: 0,
                                samples: silence + raw.prefix(10_800).map { $0 * 0.04 } + silence + silence))
@@ -2161,28 +2175,43 @@ struct MVPChecks {
         let lead = [Float](repeating: 0, count: 48_000)
         let samples = lead + speech + [Float](repeating: 0, count: 25_920)
         runner.receive(PCMChunk(source: .desktop, rate: 48_000, pts: origin, samples: samples))
+        let resumeAt = Double(samples.count) / 48_000
+        var pending: LiveUtterance?
+        for _ in 0..<250 {
+            let batch = runner.drain()
+            if let issue = batch.issue { throw Failure(issue) }
+            try check(batch.segments.isEmpty, "An EOU hint alone should not end a short breath")
+            if (batch.processedThrough[.desktop] ?? 0) >= resumeAt - 0.001 {
+                pending = batch.previews.first
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try check(pending != nil, "Live words remain visible while waiting for speech to resume")
+        runner.receive(PCMChunk(source: .desktop, rate: 48_000, pts: origin + resumeAt,
+                                samples: [Float](repeating: 0, count: 14_400)))
         var finals: [Segment] = []
         for _ in 0..<250 {
             let batch = runner.drain()
             if let issue = batch.issue { throw Failure(issue) }
             finals += batch.segments
-            if (batch.processedThrough[.desktop] ?? 0) >= Double(samples.count) / 48_000 - 0.001 { break }
+            if (batch.processedThrough[.desktop] ?? 0) >= resumeAt + 0.300 - 0.001 { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        try check(finals.count == 1 && finals[0].text.lowercased().contains("tuesday"),
-                  "Recognizer EOU finalizes before the longer VAD quiet fallback and before explicit finish")
+        try check(finals.count == 1 && finals[0].id == pending?.id && finals[0].text.lowercased().contains("tuesday"),
+                  "A sustained pause finalizes exactly the open line before explicit finish")
         await runner.finish()
         try check(runner.drain().segments.isEmpty, "EOU and explicit finish do not duplicate the completed turn")
 
         let resumed = TranscriptRunner(models: models, origin: origin, fixedDesktopLanguage: .english)
-        let joined = lead + speech + [Float](repeating: 0, count: 4_800) + speech
+        let joined = samples + speech
         resumed.receive(PCMChunk(source: .desktop, rate: 48_000, pts: origin, samples: joined))
         await resumed.finish()
         let combined = resumed.drain().segments
         try check(combined.count == 1
                   && combined[0].text.lowercased().components(separatedBy: "tuesday").count == 3,
                   "Speech resuming during the early EOU pause preserves the same turn. Got \(combined)")
-        print("PASS recognizer EOU before the VAD quiet fallback")
+        print("PASS early EOU remains provisional until sustained silence or resumed speech")
     }
 
     private static func briefSpeechCheck(_ models: TranscriptModels) async throws {

@@ -1,10 +1,10 @@
 # Meeting Trans
 
-[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [Tải Windows x64](https://github.com/koryudev/meeting-trans/releases/download/v0.3.0/Meeting-Trans-0.3.0-Windows-x64.zip) · [Hướng dẫn Windows](Windows/README.md) · [English](README.md)
+[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [Tải Windows x64](https://github.com/koryudev/meeting-trans/releases/download/v0.4.0/Meeting-Trans-0.4.0-Windows-x64.zip) · [Hướng dẫn Windows](Windows/README.md) · [English](README.md)
 
 Clip minh họa một cuộc họp bằng giọng tổng hợp. Chữ và bản dịch được ghi lại từ ứng dụng.
 
-Giao diện tiếng Anh và nhận diện năm ngôn ngữ có trong bản dựng macOS từ mã nguồn sau v0.3.0.
+Bản v0.4.0 hỗ trợ chép lời tiếng Việt, Anh, Nhật, Trung và Hàn trên macOS và Windows.
 
 Meeting Trans là ứng dụng macOS chép lời từ ứng dụng, âm thanh hệ thống hoặc micro. TinyASR và TinyLID xử lý tiếng Nhật, Anh, Việt, Trung và Hàn trên máy. Khi có sẵn HY-MT1.5-1.8B, app mặc định dịch trên máy. Bạn có thể đổi sang Google Translate Free hoặc chọn **Tắt dịch** để chỉ chép lời.
 
@@ -75,7 +75,7 @@ Chọn phiên trong **Lịch sử** để đọc nguyên văn và bản dịch t
 
 Để lưu lời họp ra tệp văn bản, chọn cuộc họp và bấm **Xuất TXT** ở đầu cửa sổ chính. Chọn nơi lưu rồi bấm **Lưu**. Tệp UTF-8 có mốc thời gian, nguồn nói, nguyên văn và các bản dịch đã có. Bỏ chọn **Kèm bản dịch** nếu chỉ cần nguyên văn. Khi đang họp, tệp chỉ gồm những câu đã chốt lúc bấm **Xuất TXT**. Bản nháp trả lời và âm thanh không nằm trong tệp.
 
-Với lượt có ngôn ngữ chưa chắc chắn và bản ghi phù hợp, dùng **Chép lại theo ngôn ngữ** để chọn Nhật, Anh hoặc Việt. Dùng **Chép bù** khi app báo có khoảng chờ xử lý và âm thanh còn đọc được. Nếu cần xóa phiên đã kết thúc, chọn **Xóa cuộc họp…** và xác nhận. Thao tác xóa cả âm thanh, lời thoại và bản dịch của phiên đó.
+Với lượt có ngôn ngữ chưa chắc chắn và bản ghi phù hợp, dùng **Chép lại theo ngôn ngữ** để chọn tiếng Việt, Anh, Nhật, Trung hoặc Hàn. Dùng **Chép bù** khi app báo có khoảng chờ xử lý và âm thanh còn đọc được. Nếu cần xóa phiên đã kết thúc, chọn **Xóa cuộc họp…** và xác nhận. Thao tác xóa cả âm thanh, lời thoại và bản dịch của phiên đó.
 
 Dữ liệu mặc định nằm trong `~/Library/Application Support/Meeting Trans/`. Lịch sử mới dùng `history.sqlite`, âm thanh AAC mono nằm trong `Audio/` dưới dạng các tệp M4A theo phiên và theo nguồn. App nhập lịch sử JSON cũ từ `Meetings/` theo ID phiên để tránh trùng. Phiên bị đóng đột ngột có thể xuất hiện dưới trạng thái **Bị gián đoạn**, với dữ liệu đọc được đã phục hồi và các khoảng thiếu nếu có.
 

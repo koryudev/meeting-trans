@@ -315,7 +315,11 @@ private final class StreamingSource {
     static let preRoll = 7_680
     private static let vadWindow = 7_680
     private static let vadStride = 1_280
-    private static let pause = 8_000
+    // At 16 kHz, wait for 700 ms of detected quiet for a brief reply or
+    // a native end-of-utterance hint, otherwise wait 800 ms.
+    private static let shortPause = 11_200
+    private static let pause = 12_800
+    private static let offlinePassAt = 8_000
     private static let firstDetection = 12_800
     private static let retryDetection = 12_800
     private static let splitAfter = 240_000
@@ -344,7 +348,7 @@ private final class StreamingSource {
         var decoder: TinySourceSession?
         var firstWord: Double?
         var lastWord: Double?
-        var completed = false
+        var endSuggested = false
         var ungated = false
         var tracksBrief = false
         var leadingFrames = 0
@@ -495,7 +499,10 @@ private final class StreamingSource {
         current.samples.append(contentsOf: frames)
         current.line.end = max(current.line.start, nextFrameTime + Double(frames.count) / Self.rate)
         current.quiet = hasSpeech ? 0 : current.quiet + frames.count
-        if hasSpeech { current.voiced += frames.count }
+        if hasSpeech {
+            current.voiced += frames.count
+            current.endSuggested = false
+        }
         try updateDecoder(&current, newFrames: frames, finishing: false)
         // Start the offline pass while TinyASR is still streaming the pause.
         // Even a quiet new syllable invalidates this speculative result.
@@ -503,14 +510,14 @@ private final class StreamingSource {
             if current.vietnamesePass != nil && (hasSpeech || frames.contains { abs($0) > 0.003 }) {
                 current.vietnamesePass = nil
             }
-            if current.quiet == 3_200 && !current.completed {
+            if current.quiet == Self.offlinePassAt {
                 current.vietnamesePass = gipformer.submit(current.samples[...])
             }
         }
         turn = current
 
-        if current.samples.count >= Self.forceSplit || (!exact && (current.completed || current.quiet >= Self.pause)) {
-            if current.completed {
+        if current.samples.count >= Self.forceSplit || (!exact && shouldEnd(current)) {
+            if current.endSuggested {
                 try finishTurn()
             } else {
                 try finishAtBoundary()
@@ -535,6 +542,20 @@ private final class StreamingSource {
                 }
             }
         }
+    }
+
+    private func shouldEnd(_ current: Turn) -> Bool {
+        let limit = current.endSuggested || current.tracksBrief ? Self.shortPause : Self.pause
+        guard current.quiet >= limit else { return false }
+        // Silero needs several frames to confirm resumed speech. A rise above
+        // the noise floor buys it one more window, so a new syllable isn't
+        // split between two turns. Steady background noise can't hold a line.
+        guard current.quiet < limit + Self.vadWindow else { return true }
+        let gap = current.samples.suffix(current.quiet)
+        let window = 3 * Self.vadStride
+        let baseline = gap.prefix(window).reduce(Float.zero) { $0 + $1 * $1 }
+        let recent = gap.suffix(window).reduce(Float.zero) { $0 + $1 * $1 }
+        return recent <= max(4 * baseline, Float(window) * 0.004 * 0.004)
     }
 
     private func finishAtBoundary() throws {
@@ -654,14 +675,14 @@ private final class StreamingSource {
             if selection == .vietnamese { gipformer?.prepare() }
             current.firstWord = nil
             current.lastWord = nil
-            current.completed = false
+            current.endSuggested = false
             current.decoder = try TinySourceSession(model: models.model(for: selection))
             if let decoder = current.decoder {
                 apply(try decoder.push(current.samples), to: &current, language: selection)
             }
         } else if !newFrames.isEmpty, let decoder = current.decoder {
             let events = try decoder.push(newFrames)
-            current.completed = ASREvent.completesUtterance(events)
+            if ASREvent.completesUtterance(events) { current.endSuggested = true }
             apply(events, to: &current, language: selection)
         }
     }

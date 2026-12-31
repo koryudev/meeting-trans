@@ -7,7 +7,7 @@ Live captions, replies and replay on your Mac. Works offline by default.</p>
 
 ![A question in Japanese, an answer in English, a Vietnamese reply and a recording you can replay.](docs/demo.gif)
 
-<p align="center"><a href="docs/demo.mp4">Watch the 14-second demo</a> · <a href="https://github.com/koryudev/meeting-trans/releases/download/v0.3.0/Meeting-Trans-0.3.0-Windows-x64.zip">Windows x64 ZIP</a> · <a href="Windows/README.md">Windows guide</a> · <a href="README.vi.md">Hướng dẫn tiếng Việt</a></p>
+<p align="center"><a href="docs/demo.mp4">Watch the 14-second demo</a> · <a href="https://github.com/koryudev/meeting-trans/releases/download/v0.4.0/Meeting-Trans-0.4.0-Windows-x64.zip">Windows x64 ZIP</a> · <a href="Windows/README.md">Windows guide</a> · <a href="README.vi.md">Hướng dẫn tiếng Việt</a></p>
 
 Someone asks in Japanese if Friday still works for the release. A teammate answers in English. You want to check exactly what they said before you reply.
 
@@ -34,11 +34,11 @@ The first build downloads the speech models, the 1.13 GB translation model and i
 
 The macOS build includes the [BKAI Gipformer INT8 model](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs) and [Rust engine](https://github.com/bkai-research/bkai-gipformer-rs) under CC BY-NC 4.0 for research and non-commercial use only. The model is based on GipFormer 1.5 by G-Group AI Lab. See `Contents/Resources/Gipformer/NOTICE` for attribution. To omit both, use `MEETING_GIPFORMER=0` and a fresh `MEETING_APP_PATH` when building.
 
-To try a sentence without opening the microphone, click **Dịch thử**. The interface is in Vietnamese.
+To try a sentence without opening the microphone, select a translation provider and click **Translate a sample**.
 
 ## During a call
 
-The macOS source build after v0.3.0 defaults to English. Use the globe in the sidebar to switch to Vietnamese. Open **Auto → EN + VI** and set **Source language** independently for the selected app or system audio and your microphone. Each defaults to Auto. For example, **EN/VI** means English from the app and Vietnamese from the mic. Use **Translate to** to select any combination of English, Vietnamese, Japanese, Chinese and Korean.
+Meeting Trans v0.4.0 on macOS defaults to English. Use the globe in the sidebar to switch to Vietnamese. Open **Auto → EN + VI** and set **Source language** independently for the selected app or system audio and your microphone. Each defaults to Auto. For example, **EN/VI** means English from the app and Vietnamese from the mic. Use **Translate to** to select any combination of English, Vietnamese, Japanese, Chinese and Korean.
 
 | Audio source | What gets recorded |
 | --- | --- |
