@@ -33,6 +33,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        From.ItemsSource=new[]{"Auto","EN","VI","JA"};
+        From.SelectedIndex=0;
+        UpdateTargets();
         Directory.CreateDirectory(LocalData.Meetings);
         RefreshHistory();
         UpdatePrivacy();
@@ -51,6 +54,29 @@ public partial class MainWindow : Window
             if (!DateTime.TryParseExact(name.Split('_')[0],"yyyyMMdd-HHmmss",null,System.Globalization.DateTimeStyles.None,out var date)) continue;
             History.Items.Add(new ListBoxItem{Tag=path,Content=date.ToString("dd/MM/yyyy   HH:mm:ss")});
         }
+    }
+    string? Spoken => From.SelectedIndex>0 ? From.SelectedItem.ToString()!.ToLowerInvariant() : null;
+    readonly List<string> outputs=["en","vi"];
+    void UpdateTargets() => To.Content=string.Join(", ",outputs).ToUpperInvariant();
+    void SelectOutputs(object sender,RoutedEventArgs e)
+    {
+        var menu=new ContextMenu {PlacementTarget=To,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+        foreach (var lang in new[]{"en","vi","ja"}) {
+            var item=new MenuItem {Header=lang.ToUpperInvariant(),IsCheckable=true,IsChecked=outputs.Contains(lang),StaysOpenOnClick=true};
+            item.Click+=(_,_)=>{
+                if (item.IsChecked) outputs.Add(lang);
+                else if (outputs.Count>1) outputs.Remove(lang);
+                else item.IsChecked=true;
+                UpdateTargets();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen=true;
+    }
+    void PairChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if (From==null || To==null) return;
+        if (sender==From) recording?.ChangeLanguage(Spoken);
     }
     void OnSourceChange(object sender,SelectionChangedEventArgs e) { if (Filter!=null && Privacy!=null) UpdatePrivacy(); }
     internal bool DenoiseMicrophone => Source.SelectedIndex is 0 or 1 && Filter.IsChecked==true;
@@ -104,13 +130,14 @@ public partial class MainWindow : Window
             Save();
             if (saveFailed) return;
             var current=folder;
-            recording=new Recording(folder,speech,DenoiseMicrophone,
+            recording=new Recording(folder,speech,Filter.IsChecked==true,
                 turn=>Dispatcher.InvokeAsync(()=>AddTurn(turn)),
                 msg=>Dispatcher.InvokeAsync(async ()=>{
                     if (current!=folder) return;
                     failure=msg;
                     if (!busy && recording!=null) await Finish();
                 }));
+            recording.ChangeLanguage(Spoken);
             recording.Start(Source.SelectedIndex!=2,Source.SelectedIndex!=0);
             Setup.Visibility=Intro.Visibility=Visibility.Collapsed;
             Heading.Text="Cuộc họp đang diễn ra";
@@ -131,8 +158,16 @@ public partial class MainWindow : Window
     void TogglePause(object sender,RoutedEventArgs e)
     {
         if (busy || recording==null) return;
+        try {
+            if (!paused) recording.Pause();
+            else recording.Resume(Source.SelectedIndex!=2,Source.SelectedIndex!=0);
+        } catch(Exception ex) {Status.Text=ex.Message;return;}
         paused=!paused;
-        recording.Pause(paused);
+        Setup.Visibility=ShowIf(paused);
+        Setup.IsEnabled=paused;
+        Translate.IsEnabled=false;
+        Filter.Visibility=Visibility.Collapsed;
+        Status.Text=paused ? "Chọn lại nguồn âm thanh rồi bấm Tiếp tục." : "Đang nghe · "+((ComboBoxItem)Source.SelectedItem).Content+(DenoiseMicrophone ? " · Khử nhiễu mic" : "");
         Pause.Content=paused ? "Tiếp tục" : "Tạm dừng";
         Heading.Text=paused ? "Đã tạm dừng" : "Cuộc họp đang diễn ra";
     }
@@ -142,7 +177,7 @@ public partial class MainWindow : Window
         Lock(true);
         timer.Stop();
         Status.Text="Đang chốt lời thoại và lưu…";
-        Composer.Visibility=Visibility.Collapsed;
+        Target.Visibility=Composer.Visibility=Visibility.Collapsed;
         Compose.Visibility=Visibility.Collapsed;
         Draft.Clear();
         Reply.Clear();
@@ -158,7 +193,7 @@ public partial class MainWindow : Window
         panel?.Close();
         RefreshHistory();
         Heading.Text="Lịch sử cuộc họp";
-        Controls.Visibility=Visibility.Collapsed;
+        Setup.Visibility=Controls.Visibility=Visibility.Collapsed;
         Replay.Visibility=Visibility.Visible;
         Clock.Text="";
         if (!saveFailed) Status.Text=failure ?? $"Đã lưu trên máy · {turns.Count} lượt nói";
@@ -171,12 +206,12 @@ public partial class MainWindow : Window
         if (row.Text.Length==0) { Draw(); return; }
         turns.Add(row);
         turns.Sort((a,b)=>a.Start.CompareTo(b.Start));
-        if (row.Language!="vi") row.Target="vi";
-        else row.Target=ReplyTarget(row.Start);
+        row.Outputs=outputs.ToArray();
+        row.Target=row.Outputs.FirstOrDefault(lang=>lang!=row.Language) ?? row.Language;
         Draw();
         if (!row.Final) return;
         Save();
-        if (Translate.IsChecked==true && row.Target!=null) Queue(row);
+        if (Translate.IsChecked==true && row.Target!=null && row.Target!=row.Language) Queue(row);
     }
     string? ReplyTarget(long before=long.MaxValue) => Target.SelectedIndex switch {
         1=>"ja", 2=>"en", _=>turns.LastOrDefault(t=>t.Final && t.Start<=before && t.Language!="vi")?.Language
@@ -189,7 +224,14 @@ public partial class MainWindow : Window
     async Task TranslateRow(Turn row)
     {
         try {
-            row.Translation=await translator.Translate(row.Text,row.Target!,lifetime.Token);
+            var translations=new List<string>();
+            foreach(var language in (row.Outputs ?? [row.Target!]).Where(lang=>lang!=row.Language)) {
+                var text=await translator.Translate(row.Text,language,lifetime.Token);
+                translations.Add(row.Outputs?.Length>1 ? language.ToUpperInvariant()+"  "+text : text);
+                row.Translation=string.Join("\n",translations);
+                Save();
+                Draw();
+            }
             Save();
             Draw();
         } catch(Exception ex) {Status.Text="Đã giữ nguyên văn. "+ex.Message;}
@@ -227,7 +269,7 @@ public partial class MainWindow : Window
             }
             header.Children.Add(new TextBlock {Text=t.Caption,FontSize=12,Foreground=Brushes.SlateBlue,FontWeight=FontWeights.SemiBold});
             box.Children.Add(header);
-            box.Children.Add(new TextBlock {Text=t.Text,TextWrapping=TextWrapping.Wrap,FontSize=16,Foreground=Brushes.DarkSlateGray,Margin=new Thickness(0,5,0,4)});
+            if (recording==null || t.ShowOriginal) box.Children.Add(new TextBlock {Text=t.Text,TextWrapping=TextWrapping.Wrap,FontSize=16,Foreground=Brushes.DarkSlateGray,Margin=new Thickness(0,5,0,4)});
             if (t.Translation!=null) box.Children.Add(new TextBlock {Text=t.Translation,TextWrapping=TextWrapping.Wrap,FontSize=20,FontWeight=FontWeights.SemiBold,Foreground=t.Language=="vi" ? Brushes.Teal : Foreground});
             Rows.Children.Add(box);
             Rows.Children.Add(new Separator{Background=Brushes.Lavender});
@@ -241,17 +283,37 @@ public partial class MainWindow : Window
         if (e.VerticalChange<0 && e.ExtentHeightChange==0 && Feed.ScrollableHeight-Feed.VerticalOffset>24)
             Follow.IsChecked=false;
     }
-    void FloatClick(object sender,RoutedEventArgs e)
+    void FloatClick(object sender,RoutedEventArgs e) => OpenOverlay();
+    internal void OpenOverlay()
     {
         if (panel!=null) {panel.Activate(); return;}
-        panel=new Overlay();
-        panel.Closed+=(_,_)=>panel=null;
+        var host=(Panel)PairHost.Parent;
+        int index=host.Children.IndexOf(PairHost);
+        host.Children.Remove(PairHost);
+        panel=new Overlay(PairHost);
+        panel.Closed+=(_,_)=>{
+            ((Panel)PairHost.Parent).Children.Remove(PairHost);
+            host.Children.Insert(index,PairHost);
+            panel=null;
+            if (!closing) { Show(); Activate(); }
+        };
         panel.Show();
         panel.Render(turns);
+        Hide();
+    }
+    internal void CheckOverlay()
+    {
+        Show();
+        OpenOverlay();
+        if(IsVisible || panel?.IsVisible!=true) throw new Exception("Overlay did not hide main");
+        panel.Close();
+        if(!IsVisible || PairHost.Parent==null) throw new Exception("Main not restored");
+        Hide();
     }
     void ComposeClick(object sender,RoutedEventArgs e)
     {
         Composer.Visibility=ShowIf(!Composer.IsVisible);
+        Target.Visibility=Composer.Visibility;
         if (Composer.IsVisible) Draft.Focus();
     }
     void DraftChanged(object sender,TextChangedEventArgs e) {draftRevision++; Reply?.Clear();}
@@ -278,6 +340,7 @@ public partial class MainWindow : Window
         StopAudio();
         panel?.Close();
         turns.Clear(); pending.Clear(); folder=null; failure=null;
+        Translate.IsEnabled=true; Filter.Visibility=Visibility.Visible;
         paused=false; saveFailed=false; Follow.IsChecked=true;
         StartStop.Content="▶   Bắt đầu"; Pause.Content="Tạm dừng";
         Pause.Visibility=Replay.Visibility=Visibility.Collapsed;

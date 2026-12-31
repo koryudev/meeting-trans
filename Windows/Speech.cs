@@ -45,11 +45,11 @@ sealed class Speech : IDisposable
 
     public bool Voiced(float[] samples) => tinylid_speech(lid,samples,(nuint)samples.Length,new float[samples.Length]) > 0;
 
-    public (string Language,string Text)? Recognize(float[] samples)
+    public (string Language,string Text)? Recognize(float[] samples,string? forced=null)
     {
         var output = new byte[32];
-        if (tinylid_detect(lid,samples,(nuint)samples.Length,"ja,en,vi",output,32,out _) != 1) return null;
-        string language = Decode(output);
+        if (forced==null && tinylid_detect(lid,samples,(nuint)samples.Length,"ja,en,vi",output,32,out _) != 1) return null;
+        string language = forced ?? Decode(output);
         var error = new byte[512];
         var session = tinyasr_session_new(models[language],language,0,0,1,error,512);
         if (session == 0) throw new InvalidDataException(Decode(error));
@@ -83,7 +83,7 @@ sealed class Speech : IDisposable
     }
 }
 
-sealed class Utterances(Speech engine, Action<long,long,string,string,bool> publish)
+sealed class Utterances(Speech engine, Action<long,long,string,string,bool> publish,Func<string?>? source=null)
 {
     const int Step = 2560, Window = Step*4;
     readonly List<float> buffer = [];
@@ -112,7 +112,7 @@ sealed class Utterances(Speech engine, Action<long,long,string,string,bool> publ
     }
     void Emit(int count,bool final)
     {
-        var result = engine.Recognize(buffer.GetRange(0,count).ToArray());
+        var result = engine.Recognize(buffer.GetRange(0,count).ToArray(),source?.Invoke());
         if (result is {} row) publish(start,start+count,row.Language,row.Text,final);
         else if (final) publish(start,start+count,"","",true);
         if (!final) return;

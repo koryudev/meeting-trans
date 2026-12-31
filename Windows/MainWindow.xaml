@@ -81,10 +81,15 @@
       <Button Name="StartStop" Content="▶   Bắt đầu" Click="Record" Background="#5344DB" Foreground="White" Padding="20,10"/>
      </StackPanel>
      <WrapPanel>
-      <ComboBox Name="Target" SelectedIndex="0" SelectionChanged="TargetChanged" VerticalAlignment="Center">
-       <ComboBoxItem>Trả lời · Tự động</ComboBoxItem><ComboBoxItem>Trả lời · Tiếng Nhật</ComboBoxItem><ComboBoxItem>Trả lời · Tiếng Anh</ComboBoxItem>
+      <StackPanel Name="PairHost" Orientation="Horizontal" VerticalAlignment="Center">
+       <ComboBox Name="From" ToolTip="Ngôn ngữ nói" SelectedIndex="0" SelectionChanged="PairChanged" Margin="0,0,4,0"/>
+       <TextBlock Text="→" VerticalAlignment="Center" Margin="0,0,5,0"/>
+       <Button Name="To" ToolTip="Chọn ngôn ngữ hiển thị" Click="SelectOutputs" Padding="9,5" Margin="0,0,8,0"/>
+      </StackPanel>
+      <ComboBox Name="Target" Visibility="Collapsed" ToolTip="Dịch lời trả lời tiếng Việt" SelectedIndex="0" SelectionChanged="TargetChanged" VerticalAlignment="Center">
+       <ComboBoxItem>Trả lời · Auto</ComboBoxItem><ComboBoxItem>Trả lời · JA</ComboBoxItem><ComboBoxItem>Trả lời · EN</ComboBoxItem>
       </ComboBox>
-      <Button Name="Compose" Content="Soạn câu trả lời" Click="ComposeClick" Visibility="Collapsed"/>
+      <Button Name="Compose" Content="Soạn" Click="ComposeClick" Visibility="Collapsed"/>
      </WrapPanel>
     </DockPanel>
     <WrapPanel Name="Replay" Visibility="Collapsed">

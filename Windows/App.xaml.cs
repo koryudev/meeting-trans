@@ -27,6 +27,7 @@ public partial class App : Application
                 if (window.DenoiseMicrophone) throw new Exception("Disabled microphone filter active");
                 var panel=new Overlay();
                 panel.Render([new Turn(0,16000,"Micro","ja","おはようございます"){Translation="Chào buổi sáng"}]);
+                window.CheckOverlay();
                 Checks.Run();
                 Shutdown(0);
             } catch(Exception ex) { File.WriteAllText("smoke-failure.txt",ex.ToString()); Shutdown(1); }
@@ -45,12 +46,12 @@ sealed class Overlay : Window
     readonly CheckBox follow=new(){Content="Tự cuộn",Foreground=Brushes.White,IsChecked=true};
     bool conversation;
     List<Turn> turns=[];
-    public Overlay()
+    public Overlay(FrameworkElement? pair=null)
     {
         Title="Meeting Trans · Phụ đề"; Topmost=true; Width=720; Height=210; MinHeight=170; MinWidth=390;
         ShowActivated=false; Background=new SolidColorBrush(Color.FromRgb(28,32,56)); Foreground=Brushes.White;
         var root=new DockPanel();
-        var tools=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(12,8,12,4)};
+        var tools=new WrapPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(12,8,12,4)};
         toggle.Click+=(_,_)=>{
             conversation=!conversation;
             toggle.Content=conversation ? "Phụ đề" : "Hội thoại";
@@ -59,6 +60,10 @@ sealed class Overlay : Window
         };
         follow.Checked+=(_,_)=>Render(turns);
         scroll.ScrollChanged+=(_,e)=>{if(e.VerticalChange<0 && e.ExtentHeightChange==0) follow.IsChecked=false;};
+        if (pair!=null) tools.Children.Add(pair);
+        var back=new Button {Content="Mở chính",Padding=new Thickness(8,4,8,4)};
+        back.Click+=(_,_)=>Close();
+        tools.Children.Add(back);
         tools.Children.Add(follow); tools.Children.Add(toggle);
         DockPanel.SetDock(tools,Dock.Top);
         root.Children.Add(tools); scroll.Content=text; root.Children.Add(scroll); Content=root;
@@ -68,7 +73,7 @@ sealed class Overlay : Window
         turns=rows;
         if (!conversation && follow.IsChecked!=true) return;
         var visible=conversation ? rows : rows.TakeLast(1);
-        text.Text=rows.Count==0 ? "Đang chờ lời thoại…" : string.Join("\n\n",visible.Select(t=>t.Text+(t.Translation==null ? "" : "\n"+t.Translation)));
+        text.Text=rows.Count==0 ? "Đang chờ lời thoại…" : string.Join("\n\n",visible.Select(t=>t.DisplayText));
         if (follow.IsChecked==true) scroll.ScrollToBottom();
     }
 }
@@ -77,6 +82,9 @@ static class Checks
 {
     public static void Run()
     {
+        var en=new Turn(0,16000,"Micro","en","Hello"){Translation="Xin chào",Outputs=["vi"]};
+        if(en.DisplayText!="Xin chào" || (en with {Outputs=["en","vi"]}).DisplayText!="Hello\nXin chào")
+            throw new Exception("Single and bilingual captions");
         var dll=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"tinyasr.dll"));
         foreach(var name in new[]{"tinylid_detect","tinylid_load","tinylid_speech","tinyasr_load","tinyasr_session_new","tinyasr_session_push","tinyasr_session_finish"})
             NativeLibrary.GetExport(dll,name);

@@ -5,8 +5,9 @@ Dùng Windows 10 hoặc 11 trên máy Intel hoặc AMD 64-bit. Tải **Meeting-T
 1. Thử dịch câu mẫu để tải mô hình khi có mạng. TinyASR, TinyLID và HY-MT1.5-1.8B chạy trên máy sau khi tải. Ứng dụng kiểm tra SHA-256 và lưu mô hình trong `%LOCALAPPDATA%\MeetingTrans\Models`.
 2. Chọn micro, tiếng máy tính hoặc cả hai. Nguồn máy tính thu toàn bộ đầu ra mặc định của Windows, kể cả thông báo. Nên dùng tai nghe và xin phép trước khi ghi.
 3. **Khử nhiễu mic** mặc định bật. Bộ lọc giảm tiếng ù và nền đều trước khi ghi WAV và chép lời từ mic. Tiếng máy tính và các bản ghi cũ được giữ nguyên. Nếu giọng nhỏ bị mờ, tắt tùy chọn này trước khi bắt đầu. Bộ lọc không tách giọng người nói khác.
-4. Bắt đầu phiên và mở cửa sổ nổi để xem phụ đề hoặc hội thoại. Tiếng Nhật và Anh được dịch sang tiếng Việt. Chọn Nhật hoặc Anh khi trả lời bằng tiếng Việt nếu chưa có ngữ cảnh.
-5. Dừng để lưu. Mở lịch sử để nghe lại hoặc xuất văn bản. Tệp WAV theo nguồn và transcript JSON nằm trong `%LOCALAPPDATA%\MeetingTrans\Meetings`. Mỗi nguồn dùng khoảng 115 MB/giờ.
+4. Dùng **Auto → EN, VI** để đọc cả tiếng Anh và tiếng Việt. Bấm Auto để cố định ngôn ngữ nguồn, bấm danh sách bên phải để tích hoặc bỏ từng đích. Lời trùng đích dùng nguyên văn. Đổi đích áp dụng cho lượt tiếp theo. Bấm Tạm dừng để đổi nguồn âm thanh rồi Tiếp tục.
+5. Mở nổi sẽ ẩn cửa sổ chính. Bấm Mở chính hoặc đóng cửa sổ nổi để quay lại.
+6. Dừng để lưu. Mở lịch sử để nghe lại hoặc xuất văn bản. Tệp WAV theo nguồn và transcript JSON nằm trong `%LOCALAPPDATA%\MeetingTrans\Meetings`. Mỗi nguồn dùng khoảng 115 MB/giờ.
 
 Bản Windows hiện dùng dịch cục bộ, chưa có lựa chọn Google hoặc thu riêng một ứng dụng như bản Mac. Nếu không thu được, kiểm tra quyền micro cho ứng dụng desktop và thiết bị mặc định của Windows. Dùng đầu vào từ 16 kHz trở lên.
 

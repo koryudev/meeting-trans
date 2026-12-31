@@ -8,10 +8,13 @@ namespace MeetingTrans;
 
 record Turn(long Start,long End,string Source,string Language,string Text,bool Final=true)
 {
+    public string[]? Outputs {get;set;}
+    public bool ShowOriginal => Translation==null || Outputs==null || Outputs.Contains(Language);
+    public string DisplayText => ShowOriginal ? Text+(Translation==null ? "" : "\n"+Translation) : Translation!;
     public string? Target {get; set;}
     public string? Translation {get; set;}
     public string Time => TimeSpan.FromSeconds(Start/16000.0).ToString(@"hh\:mm\:ss");
-    public string Caption => $"{Time}    {Source}    {Language.ToUpperInvariant()} → {Target?.ToUpperInvariant() ?? "?"}" + (Final ? "" : "    ·    Tạm");
+    public string Caption => $"{Time}    {Source}    {Language.ToUpperInvariant()} → {(Outputs==null ? Target : string.Join(", ",Outputs))?.ToUpperInvariant() ?? "?"}" + (Final ? "" : "    ·    Tạm");
 }
 
 sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> result,Action<string> failed)
@@ -29,15 +32,22 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
 
     public void Start(bool microphone,bool desktop)
     {
+        worker=Task.Run(Process);
+        Connect(microphone,desktop);
+        clock.Start();
+    }
+    int generation;
+    void Connect(bool microphone,bool desktop)
+    {
         if (microphone) Attach(new WasapiCapture(),Mic);
         if (desktop) Attach(new WasapiLoopbackCapture(),Desktop);
-        worker=Task.Run(()=>Process(microphone,desktop));
-        clock.Start();
+
         foreach (var d in devices) d.StartRecording();
     }
 
     void Attach(WasapiCapture device,string name)
     {
+        int epoch=generation;
         devices.Add(device);
         var format=device.WaveFormat;
         int channels=format.Channels, rate=format.SampleRate;
@@ -48,13 +58,13 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
         var converter = new Downmix(rate,channels,floating);
         device.DataAvailable += (_,e)=>{
             lock(sync) {
-                if (stopping || paused || fault || e.BytesRecorded==0) return;
+                if (epoch!=generation || stopping || paused || fault || e.BytesRecorded==0) return;
                 var samples=converter.Convert(e.Buffer,e.BytesRecorded);
                 if (!input.Writer.TryWrite(new(name,Position,samples))) Fail("Máy xử lý không kịp. Đã dừng để tránh mất thêm âm thanh.");
             }
         };
         device.RecordingStopped += (_,e)=>{
-            lock(sync) if (!stopping) Fail(e.Exception?.Message ?? $"Đã mất nguồn {name}.");
+            lock(sync) if (!stopping && epoch==generation) Fail(e.Exception?.Message ?? $"Đã mất nguồn {name}.");
         };
     }
     void Fail(string message)
@@ -65,48 +75,72 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
             failed(message);
         }
     }
+    public void ChangeLanguage(string? language)
+    {
+        lock(sync) if (!stopping && !input.Writer.TryWrite(new("lang:" + language,Position,[])))
+            Fail("Không thể đổi ngôn ngữ vì hàng đợi đã đầy.");
+    }
     public void Tick()
     {
         lock(sync) if (!stopping && !paused) input.Writer.TryWrite(new("idle",Position,[]));
     }
-    public void Pause(bool value)
+    void Disconnect()
     {
-        lock(sync) {
-            paused=value;
-            if (value) {
-                clock.Stop();
-                if (!input.Writer.TryWrite(new("",Position,[]))) Fail("Hàng đợi âm thanh đã đầy.");
-            } else clock.Start();
-        }
-    }
-    public async Task Stop()
-    {
-        lock(sync) { stopping=true; clock.Stop(); }
+        lock(sync) generation++;
         foreach (var device in devices) {
             try {device.StopRecording();} catch(Exception ex){Fail(ex.Message);}
             finally {device.Dispose();}
         }
+        devices.Clear();
+    }
+    public void Pause()
+    {
+        lock(sync) {
+            paused=true;
+            clock.Stop();
+            if (!input.Writer.TryWrite(new("",Position,[]))) Fail("Hàng đợi âm thanh đã đầy.");
+        }
+        Disconnect();
+    }
+    public void Resume(bool microphone,bool desktop)
+    {
+        try { Connect(microphone,desktop); }
+        catch { Disconnect(); throw; }
+        lock(sync) { paused=false; clock.Start(); }
+    }
+    public async Task Stop()
+    {
+        lock(sync) { stopping=true; clock.Stop(); }
+        Disconnect();
         input.Writer.TryComplete();
         if (worker!=null) await worker;
     }
-    async Task Process(bool microphone,bool desktop)
+    async Task Process()
     {
+        Track? mic=null, pc=null;
         try {
+            string? language=null;
             Track Open(string name) {
-                var turns=new Utterances(speech,(a,b,l,t,final)=>result(new(a,b,name,l,t,final)));
+                var turns=new Utterances(speech,(a,b,l,t,final)=>result(new(a,b,name,l,t,final)),()=>language);
                 return new Track(folder,name,denoise,turns.Add,turns.Flush);
             }
-            using var mic=microphone ? Open(Mic) : null;
-            using var pc=desktop ? Open(Desktop) : null;
+
             await foreach (var item in input.Reader.ReadAllAsync()) {
+                if (item.Source.StartsWith("lang:",StringComparison.Ordinal)) {
+                    mic?.Flush(); pc?.Flush();
+                    language=item.Source.Length==5 ? null : item.Source[5..];
+                    continue;
+                }
                 if (item.Source=="idle") { if (pc!=null && item.End-pc.Position>16000) pc.Flush(); continue; }
                 if (item.Source=="") { mic?.Flush(); pc?.Flush(); continue; }
-                (item.Source==Mic ? mic : pc)!.Push(item);
+                if (item.Source==Mic) (mic??=Open(Mic)).Push(item);
+                else (pc??=Open(Desktop)).Push(item);
                 // Loopback stops producing callbacks when playback goes quiet.
                 if (item.Source==Mic && pc!=null && item.End-pc.Position>16000) pc.Flush();
             }
             mic?.Flush(); pc?.Flush();
         } catch(Exception ex) { Fail(ex.Message); }
+        finally { try {mic?.Dispose();} finally {pc?.Dispose();} }
     }
 
     internal sealed class Track(string folder,string name,bool denoise,Action<long,float[]> recognize,Action flushRecognition) : IDisposable
