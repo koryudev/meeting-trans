@@ -22,6 +22,8 @@ static class LocalData
         ["ja.tzf"]="a26b9d0a81371d26fd8bb53feff6488051496d9843da86a74f5838dc560b6da8",
         ["en-es-it-pt.tzf"]="93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3",
         ["vi.tzf"]="6c4f2ad58ad6444bae8c636c98d0ed6ef8305f266bac5769d948dcb366ade31f",
+        ["zh.tzf"]="77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd",
+        ["ko.tzf"]="e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b",
         ["License.txt"]="d7d9db858500ac9073f4b5decef8e208454357226f535f65079ce4376047569f",
         [Model]="4383ac0c3c8e476de98ff979c2a3f069f8c4fb385e7860cf2d28da896cc477c7"
     };
@@ -113,7 +115,7 @@ sealed class Translator : IDisposable
         await gate.WaitAsync(ct);
         try {
             await Start(ct);
-            var language = target switch {"en"=>"English","ja"=>"Japanese","vi"=>"Vietnamese",_=>throw new ArgumentException("Thiếu ngôn ngữ đích")};
+            var language = target switch {"en"=>"English","ja"=>"Japanese","vi"=>"Vietnamese","zh"=>"Chinese","ko"=>"Korean",_=>throw new ArgumentException("Thiếu ngôn ngữ đích")};
             var prompt = $"Translate the following segment into {language}, without additional explanation.\n\n{text}";
             var request = new { messages=new[]{new{role="user",content=prompt}},temperature=0.7,top_p=0.6,top_k=20,repeat_penalty=1.05,seed=42,max_tokens=1024 };
             if (server!.HasExited) throw new IOException("HY-MT đã dừng.");

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'Windows/**'
+      - 'Scripts/GipformerWorker.rs'
       - '.github/workflows/windows.yml'
 permissions:
   contents: read

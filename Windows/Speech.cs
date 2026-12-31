@@ -33,7 +33,7 @@ sealed class Speech : IDisposable
             lid = tinylid_load(detector,(nuint)detector.Length);
             if (lid == 0 || tinylid_set_vad(lid,vad,(nuint)vad.Length) != 0)
                 throw new InvalidDataException("Không mở được TinyLID hoặc Silero.");
-            foreach (string language in new[]{"ja","en","vi"}) {
+            foreach (string language in new[]{"ja","en","vi","zh","ko"}) {
                 var data = Read(language == "en" ? "en-es-it-pt.tzf" : language+".tzf");
                 var error = new byte[512];
                 var handle = tinyasr_load(data,(nuint)data.Length,vad,(nuint)vad.Length,error,512);
@@ -45,11 +45,12 @@ sealed class Speech : IDisposable
 
     public bool Voiced(float[] samples) => tinylid_speech(lid,samples,(nuint)samples.Length,new float[samples.Length]) > 0;
 
-    public (string Language,string Text)? Recognize(float[] samples,string? forced=null)
+    public (string Language,string Text)? Recognize(float[] samples,string? forced,Gipformer? vietnamese)
     {
         var output = new byte[32];
-        if (forced==null && tinylid_detect(lid,samples,(nuint)samples.Length,"ja,en,vi",output,32,out _) != 1) return null;
+        if (forced==null && tinylid_detect(lid,samples,(nuint)samples.Length,"ja,en,vi,zh,ko",output,32,out _) != 1) return null;
         string language = forced ?? Decode(output);
+        var preferred = language == "vi" ? vietnamese?.Start(samples) : null;
         var error = new byte[512];
         var session = tinyasr_session_new(models[language],language,0,0,1,error,512);
         if (session == 0) throw new InvalidDataException(Decode(error));
@@ -63,7 +64,7 @@ sealed class Speech : IDisposable
                     if (type is not ("commit" or "replace")) continue;
                     if (type == "replace") text.Clear();
                     foreach (var word in e.GetProperty("words").EnumerateArray()) {
-                        if (text.Length > 0 && language != "ja" &&
+                        if (text.Length > 0 && language is not ("ja" or "zh") &&
                             !(word.TryGetProperty("join",out var join) && join.ValueKind == JsonValueKind.True)) text.Append(' ');
                         text.Append(word.GetProperty("text").GetString());
                     }
@@ -71,6 +72,8 @@ sealed class Speech : IDisposable
             }
             Apply(tinyasr_session_push(session,samples,(nuint)samples.Length));
             Apply(tinyasr_session_finish(session));
+            if (preferred != null && preferred.Wait(900) && !string.IsNullOrWhiteSpace(preferred.Result))
+                return (language,preferred.Result);
             return text.Length == 0 ? null : (language,text.ToString().Trim());
         } finally { tinyasr_session_free(session); }
     }
@@ -83,9 +86,9 @@ sealed class Speech : IDisposable
     }
 }
 
-sealed class Utterances(Speech engine, Action<long,long,string,string,bool> publish,Func<string?>? source=null)
+sealed class Utterances(Speech engine, Gipformer vietnamese, Action<long,long,string,string,bool> publish,Func<string?> source)
 {
-    const int Step = 2560, Window = Step*4;
+    const int Step = 1280, Window = Step*6, Pause = 12800;
     readonly List<float> buffer = [];
     int examined, silence;
     bool active;
@@ -105,14 +108,28 @@ sealed class Utterances(Speech engine, Action<long,long,string,string,bool> publ
                 buffer.RemoveRange(0,Step);
                 examined -= Step;
                 start += Step;
-            } else if (active && (silence >= 7680 || examined >= 160000)) {
+            } else if (active && (ShouldEnd(buffer,examined,silence) || examined >= 240000)) {
                 Emit(examined,true);
-            } else if (active && examined % (Step*15) == 0) Emit(examined,false);
+            } else if (active && examined % (Step*30) == 0) Emit(examined,false);
         }
+    }
+    // Match the Mac pause guard. Let the VAD catch a new syllable, but
+    // bound the wait even when the background gets louder.
+    internal static bool ShouldEnd(List<float> audio,int end,int quiet)
+    {
+        if (quiet < Pause) return false;
+        if (quiet >= Pause+Window) return true;
+        const int count=3*Step;
+        float Energy(int offset) {
+            float sum=0;
+            for (int i=offset;i<offset+count;i++) sum+=audio[i]*audio[i];
+            return sum;
+        }
+        return Energy(end-count)<=Math.Max(4*Energy(end-quiet),count*.004f*.004f);
     }
     void Emit(int count,bool final)
     {
-        var result = engine.Recognize(buffer.GetRange(0,count).ToArray(),source?.Invoke());
+        var result = engine.Recognize(buffer.GetRange(0,count).ToArray(),source(),final && active ? vietnamese : null);
         if (result is {} row) publish(start,start+count,row.Language,row.Text,final);
         else if (final) publish(start,start+count,"","",true);
         if (!final) return;

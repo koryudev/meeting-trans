@@ -21,6 +21,7 @@ dotnet publish MeetingTrans.csproj -c Release -r win-x64 --self-contained true -
 Copy-Item "$work/target/release/tinyasr.dll",README.md $dist
 Copy-Item licenses "$dist/licenses" -Recurse
 Copy-Item "$tiny/LICENSE" "$dist/licenses/TinyASR.txt"
+& "$PSScriptRoot/prepare-gipformer.ps1" -Work $work -Dest "$dist/Gipformer"
 New-Item "$dist/runtime" -ItemType Directory | Out-Null
 Copy-Item "$work/llama/*.dll","$work/llama/llama-server.exe","$work/llama/LICENSE*" "$dist/runtime"
 & "$dist/runtime/llama-server.exe" --version
@@ -30,4 +31,4 @@ if ($process.ExitCode -ne 0) {
     if (Test-Path "$dist/smoke-failure.txt") { Get-Content "$dist/smoke-failure.txt" }
     throw "Smoke test failed ($($process.ExitCode))"
 }
-Write-Host 'Windows startup, native DLL, audio conversion and microphone checks passed.'
+Write-Host 'Windows startup, Gipformer, pause detection, native DLL, audio conversion and microphone checks passed.'

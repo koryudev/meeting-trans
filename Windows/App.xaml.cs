@@ -89,6 +89,21 @@ static class Checks
         foreach(var name in new[]{"tinylid_detect","tinylid_load","tinylid_speech","tinyasr_load","tinyasr_session_new","tinyasr_session_push","tinyasr_session_finish"})
             NativeLibrary.GetExport(dll,name);
         NativeLibrary.Free(dll);
+        var quiet = Enumerable.Repeat(0f, 20480).ToList();
+        if (Utterances.ShouldEnd(quiet, 9600, 9600) || !Utterances.ShouldEnd(quiet, 12800, 12800))
+            throw new Exception("Unexpected pause timing.");
+        quiet[12600] = 0.5f;
+        if (Utterances.ShouldEnd(quiet,12800,12800) || !Utterances.ShouldEnd(quiet,20480,20480))
+            throw new Exception("Speech onset guard failed.");
+        using (var model = new Gipformer()) {
+            var result = model.Start(new float[16000]);
+            if (result == null || !result.Wait(10000) || result.Result != "")
+                throw new Exception("Gipformer failed to initialize or returned text on silence.");
+            var tone = Enumerable.Range(0,16000).Select(i=>(float)(.01*Math.Sin(i*.05))).ToArray();
+            var decoded = model.Start(tone);
+            if (decoded == null || !decoded.Wait(10000) || decoded.Result == null)
+                throw new Exception("Gipformer ONNX inference failed.");
+        }
         if (MicrophoneFilter.ForTrack(false,true)!=null || MicrophoneFilter.ForTrack(true,false)!=null)
             throw new Exception("Unexpected filter on desktop or unfiltered mic.");
         var filter=MicrophoneFilter.ForTrack(true,true)!;

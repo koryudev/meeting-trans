@@ -33,16 +33,20 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        foreach(var code in new[]{"Auto","EN","VI","JA"}) {
-            var input=new RadioButton { Content=code, IsChecked=code=="Auto", GroupName="spoken" };
-            input.Checked+=(_,_)=>{
-                Spoken=code=="Auto" ? null : code.ToLowerInvariant();
-                recording?.ChangeLanguage(Spoken);
-                UpdateTargets();
-            };
-            Inputs.Children.Add(input);
+        foreach(var source in new[]{Recording.Mic,Recording.Desktop}) {
+            foreach(var code in new[]{"Auto","EN","VI","JA","ZH","KO"}) {
+                var input=new RadioButton { Content=code, IsChecked=code=="Auto", GroupName=source };
+                input.Checked+=(_,_)=>{
+                    var choice=code=="Auto" ? null : code.ToLowerInvariant();
+                    if (source==Recording.Mic) Spoken=choice;
+                    else DesktopSpoken=choice;
+                    recording?.ChangeLanguage(source,choice);
+                    UpdateTargets();
+                };
+                (source==Recording.Mic ? Inputs : DesktopInputs).Children.Add(input);
+            }
         }
-        foreach(var code in new[]{"en","vi","ja"}) {
+        foreach(var code in new[]{"en","vi","ja","zh","ko"}) {
             var output=new CheckBox {Content=code.ToUpperInvariant(),IsChecked=outputs.Contains(code)};
             output.Click+=(_,_)=>{
                 if (output.IsChecked==true) outputs.Add(code);
@@ -61,7 +65,9 @@ public partial class MainWindow : Window
             Clock.Text=(paused ? "Ⅱ  " : "● REC  ")+recording.Elapsed.ToString(@"hh\:mm\:ss");
             recording.Tick();
         };
-        Status.Text=LocalData.Ready(true) ? "Sẵn sàng" : "Lần đầu cần tải model về máy. Chọn Bắt đầu để xem chi tiết.";
+        Translate.IsChecked=File.Exists(Path.Combine(LocalData.Models,LocalData.Model));
+        Download.Visibility=ShowIf(Translate.IsChecked!=true);
+        Status.Text="Sẵn sàng";
     }
     void RefreshHistory()
     {
@@ -73,16 +79,44 @@ public partial class MainWindow : Window
         }
     }
     string? Spoken {get;set;}
+    string? DesktopSpoken {get;set;}
     readonly List<string> outputs=["en","vi"];
-    void UpdateTargets() => Pair.Content=(Spoken?.ToUpperInvariant() ?? "Auto")+"  →  "+string.Join(" + ",outputs).ToUpperInvariant()+"  ⌄";
+    void UpdateTargets()
+    {
+        var mic=CaptureMic.IsChecked==true ? Spoken?.ToUpperInvariant() ?? "Auto" : "Tắt";
+        var pc=CaptureDesktop.IsChecked==true ? DesktopSpoken?.ToUpperInvariant() ?? "Auto" : "Tắt";
+        var label=Source.SelectedIndex switch { 0=>mic, 2=>pc, _=>pc+"/"+mic };
+        Pair.Content=label+"  →  "+string.Join(" + ",outputs).ToUpperInvariant()+"  ⌄";
+        Pair.ToolTip=$"Âm thanh máy · {pc}     Micro · {mic}";
+        MicSettings.Visibility=ShowIf(Source.SelectedIndex!=2);
+        DesktopSettings.Visibility=ShowIf(Source.SelectedIndex!=0);
+        CaptureMic.Visibility=CaptureDesktop.Visibility=ShowIf(recording!=null);
+    }
+    void CaptureChanged(object sender,RoutedEventArgs e)
+    {
+        var button=(CheckBox)sender;
+        recording?.SetCapture(button==CaptureMic ? Recording.Mic : Recording.Desktop,button.IsChecked==true);
+        UpdateTargets();
+        if (recording!=null && !paused) Status.Text=Listening;
+    }
     void OpenLanguages(object sender,RoutedEventArgs e) => Languages.IsOpen=true;
     void FilterChanged(object sender,RoutedEventArgs e)
     {
         recording?.SetDenoise(Filter.IsChecked==true);
         if (recording!=null && !paused) Status.Text=Listening;
     }
-    string Listening => "Đang nghe · "+((ComboBoxItem)Source.SelectedItem).Content+(DenoiseMicrophone ? " · Khử nhiễu mic" : "");
-    void OnSourceChange(object sender,SelectionChangedEventArgs e) { if (Filter!=null && Privacy!=null) UpdatePrivacy(); }
+    string Listening {
+        get {
+            bool mic=Source.SelectedIndex!=2 && CaptureMic.IsChecked==true;
+            bool desktop=Source.SelectedIndex!=0 && CaptureDesktop.IsChecked==true;
+            if (!mic && !desktop) return "Đã tắt thu âm tất cả nguồn";
+            return "Đang nghe · "+(mic && desktop ? "Máy tính + micro" : mic ? "Micro" : "Máy tính")
+                +(mic && DenoiseMicrophone ? " · Khử nhiễu mic" : "");
+        }
+    }
+    void OnSourceChange(object sender,SelectionChangedEventArgs e) {
+        if (Filter!=null && Privacy!=null) { UpdatePrivacy(); UpdateTargets(); }
+    }
     internal bool DenoiseMicrophone => Source.SelectedIndex is 0 or 1 && Filter.IsChecked==true;
     void UpdatePrivacy()
     {
@@ -101,11 +135,24 @@ public partial class MainWindow : Window
     async Task<bool> Prepare(bool translate)
     {
         if (!LocalData.Ready(translate) && MessageBox.Show(this,
-            translate ? "Tải TinyASR và HY-MT (khoảng 1,3 GB) vào máy? Sau đó ứng dụng có thể dịch ngoại tuyến."
+            translate ? "Tải các model còn thiếu của TinyASR và HY-MT (tổng cộng khoảng 1,35 GB) để dịch ngoại tuyến?"
                       : "Tải các model TinyASR để chép lời ngoại tuyến?",
             "Chuẩn bị model",MessageBoxButton.OKCancel)!=MessageBoxResult.OK) return false;
         await LocalData.Prepare(translate,new Progress<string>(msg=>Status.Text=msg),lifetime.Token);
+        if (translate) Download.Visibility=Visibility.Collapsed;
         return true;
+    }
+    async void DownloadModel(object sender,RoutedEventArgs e)
+    {
+        if (busy || recording!=null) return;
+        Lock(true);
+        try {
+            if (await Prepare(true)) {
+                Translate.IsChecked=true;
+                Status.Text="Đã sẵn sàng dịch ngoại tuyến";
+            }
+        } catch(Exception ex) {Status.Text=ex.Message;}
+        finally {Lock(false);}
     }
     async void Test(object sender,RoutedEventArgs e)
     {
@@ -142,8 +189,11 @@ public partial class MainWindow : Window
                     failure=msg;
                     if (!busy && recording!=null) await Finish();
                 }));
-            recording.ChangeLanguage(Spoken);
+            recording.ChangeLanguage(Recording.Mic,Spoken);
+            recording.ChangeLanguage(Recording.Desktop,DesktopSpoken);
             recording.Start(Source.SelectedIndex!=2,Source.SelectedIndex!=0);
+            UpdateTargets();
+            LiveExport.Visibility=Visibility.Visible;
             Setup.Visibility=Intro.Visibility=Visibility.Collapsed;
             Heading.Text="Cuộc họp đang diễn ra";
             Status.Text=Listening;
@@ -170,6 +220,7 @@ public partial class MainWindow : Window
         Setup.Visibility=ShowIf(paused);
         Setup.IsEnabled=paused;
         Translate.IsEnabled=false;
+        Download.IsEnabled=false;
         Status.Text=paused ? "Chọn lại nguồn âm thanh rồi bấm Tiếp tục." : Listening;
         Pause.Content=paused ? "Tiếp tục" : "Tạm dừng";
         Heading.Text=paused ? "Đã tạm dừng" : "Cuộc họp đang diễn ra";
@@ -179,6 +230,7 @@ public partial class MainWindow : Window
         if (busy || recording==null) return;
         Lock(true);
         timer.Stop();
+        LiveExport.Visibility=Visibility.Collapsed;
         Status.Text="Đang chốt lời thoại và lưu…";
         Target.Visibility=Composer.Visibility=Visibility.Collapsed;
         Compose.Visibility=Visibility.Collapsed;
@@ -217,7 +269,7 @@ public partial class MainWindow : Window
         if (Translate.IsChecked==true && row.Target!=null && row.Target!=row.Language) Queue(row);
     }
     string? ReplyTarget(long before=long.MaxValue) => Target.SelectedIndex switch {
-        1=>"ja", 2=>"en", _=>turns.LastOrDefault(t=>t.Final && t.Start<=before && t.Language!="vi")?.Language
+        1=>"ja", 2=>"en", 3=>"zh", 4=>"ko", _=>turns.LastOrDefault(t=>t.Final && t.Start<=before && t.Language!="vi")?.Language
     };
     void Queue(Turn row)
     {
@@ -307,7 +359,9 @@ public partial class MainWindow : Window
         Show();
         Languages.IsOpen=true;
         ((RadioButton)Inputs.Children[1]).IsChecked=true;
-        if (Spoken!="en" || !Languages.IsOpen || !Pair.Content.ToString()!.Contains("EN + VI"))
+        ((RadioButton)DesktopInputs.Children[2]).IsChecked=true;
+        if (Spoken!="en" || DesktopSpoken!="vi" || !Languages.IsOpen || !Pair.Content.ToString()!.Contains("VI/EN") ||
+            !Pair.Content.ToString()!.Contains("EN + VI") || Outputs.Children.Count!=5)
             throw new Exception("Caption picker failed");
         Languages.IsOpen=false;
         OpenOverlay();
@@ -323,12 +377,18 @@ public partial class MainWindow : Window
         if (Composer.IsVisible) Draft.Focus();
     }
     void DraftChanged(object sender,TextChangedEventArgs e) {draftRevision++; Reply?.Clear();}
+    void DraftKey(object sender,System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key!=System.Windows.Input.Key.Enter) return;
+        e.Handled=true;
+        DraftClick(sender,e);
+    }
     void TargetChanged(object sender,SelectionChangedEventArgs e) {draftRevision++; Reply?.Clear();}
     async void DraftClick(object sender,RoutedEventArgs e)
     {
         if (busy || recording==null || string.IsNullOrWhiteSpace(Draft.Text)) return;
         var target=ReplyTarget();
-        if (target==null) {Status.Text="Chọn tiếng Nhật hoặc tiếng Anh cho câu trả lời.";return;}
+        if (target==null) {Status.Text="Chọn ngôn ngữ cho câu trả lời.";return;}
         int revision=++draftRevision;
         Reply.Text="Đang dịch…";
         try {
@@ -346,7 +406,9 @@ public partial class MainWindow : Window
         StopAudio();
         panel?.Close();
         turns.Clear(); pending.Clear(); folder=null; failure=null;
-        Translate.IsEnabled=true; Filter.Visibility=Visibility.Visible;
+        Translate.IsEnabled=Download.IsEnabled=true; Filter.Visibility=Visibility.Visible;
+        CaptureMic.IsChecked=CaptureDesktop.IsChecked=true;
+        UpdateTargets();
         paused=false; saveFailed=false; Follow.IsChecked=true;
         StartStop.Content="▶   Bắt đầu"; Pause.Content="Tạm dừng";
         Pause.Visibility=Replay.Visibility=Visibility.Collapsed;
@@ -411,7 +473,7 @@ public partial class MainWindow : Window
     {
         var dialog=new SaveFileDialog{Filter="Văn bản|*.txt",FileName="Meeting Trans.txt"};
         if (dialog.ShowDialog()!=true) return;
-        try {File.WriteAllLines(dialog.FileName,turns.Select(t=>$"{t.Caption}\n{t.Text}\n{t.Translation}\n"));}
+        try {File.WriteAllLines(dialog.FileName,turns.Where(t=>t.Final).Select(t=>$"{t.Caption}\n{t.Text}\n{t.Translation}\n"));}
         catch(Exception ex) {Status.Text=ex.Message;}
     }
     void Delete(object sender,RoutedEventArgs e)

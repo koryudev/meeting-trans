@@ -24,6 +24,7 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
     readonly Channel<Packet> input = Channel.CreateBounded<Packet>(512);
     readonly List<WasapiCapture> devices = [];
     readonly object sync = new();
+    readonly Dictionary<string,long> captureFrom = new();
     readonly Stopwatch clock = new();
     Task? worker;
     bool stopping,paused,fault;
@@ -59,8 +60,15 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
         device.DataAvailable += (_,e)=>{
             lock(sync) {
                 if (epoch!=generation || stopping || paused || fault || e.BytesRecorded==0) return;
+                long end=Position;
+                long from=captureFrom.GetValueOrDefault(name);
+                if (from==long.MaxValue) return;
                 var samples=converter.Convert(e.Buffer,e.BytesRecorded);
-                if (!input.Writer.TryWrite(new(name,Position,samples))) Fail("Máy xử lý không kịp. Đã dừng để tránh mất thêm âm thanh.");
+                if (from>0 && end-samples.Length<from) {
+                    if (end<=from) return;
+                    samples=samples[^(int)(end-from)..];
+                }
+                if (!input.Writer.TryWrite(new(name,end,samples))) Fail("Máy xử lý không kịp. Đã dừng để tránh mất thêm âm thanh.");
             }
         };
         device.RecordingStopped += (_,e)=>{
@@ -80,9 +88,18 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
         lock(sync) if (!stopping && !input.Writer.TryWrite(new(enabled ? "filter:on" : "filter:off",Position,[])))
             Fail("Không thể đổi bộ lọc vì hàng đợi đã đầy.");
     }
-    public void ChangeLanguage(string? language)
+    public void SetCapture(string source,bool enabled)
     {
-        lock(sync) if (!stopping && !input.Writer.TryWrite(new("lang:" + language,Position,[])))
+        lock(sync) {
+            if (stopping) return;
+            captureFrom[source]=enabled ? Position : long.MaxValue;
+            if (!enabled && !input.Writer.TryWrite(new("mute:"+source,Position,[])))
+                Fail("Không thể tắt nguồn vì hàng đợi đã đầy.");
+        }
+    }
+    public void ChangeLanguage(string source,string? language)
+    {
+        lock(sync) if (!stopping && !input.Writer.TryWrite(new("lang:"+source+":"+language,Position,[])))
             Fail("Không thể đổi ngôn ngữ vì hàng đợi đã đầy.");
     }
     public void Tick()
@@ -124,9 +141,10 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
     {
         Track? mic=null, pc=null;
         try {
-            string? language=null;
+            using var vietnamese = new Gipformer();
+            var languages=new Dictionary<string,string?>();
             Track Open(string name) {
-                var turns=new Utterances(speech,(a,b,l,t,final)=>result(new(a,b,name,l,t,final)),()=>language);
+                var turns=new Utterances(speech,vietnamese,(a,b,l,t,final)=>result(new(a,b,name,l,t,final)),()=>languages.GetValueOrDefault(name));
                 return new Track(folder,name,denoise,turns.Add,turns.Flush);
             }
 
@@ -137,8 +155,14 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
                     continue;
                 }
                 if (item.Source.StartsWith("lang:",StringComparison.Ordinal)) {
-                    mic?.Flush(); pc?.Flush();
-                    language=item.Source.Length==5 ? null : item.Source[5..];
+                    var parts=item.Source.Split(':');
+                    string source=parts[1];
+                    if (languages.GetValueOrDefault(source)!=null) (source==Mic ? mic : pc)?.Flush();
+                    languages[source]=parts[2].Length==0 ? null : parts[2];
+                    continue;
+                }
+                if (item.Source.StartsWith("mute:",StringComparison.Ordinal)) {
+                    (item.Source[5..]==Mic ? mic : pc)?.Flush();
                     continue;
                 }
                 if (item.Source=="idle") { if (pc!=null && item.End-pc.Position>16000) pc.Flush(); continue; }

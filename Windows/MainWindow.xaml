@@ -33,6 +33,7 @@
      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
       <TextBlock Name="Clock" Foreground="#CF3955" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
       <Button Name="FloatButton" Click="FloatClick" Content="▣   Mở nổi"/>
+      <Button Name="LiveExport" Content="Xuất TXT" Visibility="Collapsed" Click="Export"/>
      </StackPanel>
      <TextBlock Name="Heading" FontSize="24" FontWeight="Bold" Text="Cuộc họp mới" VerticalAlignment="Center"/>
     </DockPanel>
@@ -41,7 +42,8 @@
       <ComboBox Name="Source" SelectedIndex="0" SelectionChanged="OnSourceChange">
        <ComboBoxItem>Chỉ micro</ComboBoxItem><ComboBoxItem>Âm thanh máy + micro</ComboBoxItem><ComboBoxItem>Chỉ âm thanh máy</ComboBoxItem>
       </ComboBox>
-      <CheckBox Name="Translate" Content="Dịch bằng HY-MT" IsChecked="True"/>
+      <CheckBox Name="Translate" Content="Dịch bằng HY-MT"/>
+      <Button Name="Download" Content="↓  Tải HY-MT" Click="DownloadModel" ToolTip="Tải HY-MT1.5-1.8B của Tencent từ Hugging Face (1,13 GB) để dịch trên máy. TinyASR được tải cùng nếu còn thiếu."/>
      </WrapPanel>
      <TextBlock Name="Privacy" Foreground="#626A88" TextWrapping="Wrap" Margin="0,7,0,2"/>
     </StackPanel>
@@ -57,7 +59,7 @@
     </ScrollViewer>
     <StackPanel Name="Intro" VerticalAlignment="Center" HorizontalAlignment="Center">
      <Image Source="MeetingTrans.ico" Width="76" Height="76"/>
-     <TextBlock Text="Nhật, Anh và Việt" FontWeight="SemiBold" FontSize="22" HorizontalAlignment="Center" Margin="0,12,0,6"/>
+     <TextBlock Text="Nhật, Anh, Việt, Trung và Hàn" FontWeight="SemiBold" FontSize="22" HorizontalAlignment="Center" Margin="0,12,0,6"/>
      <TextBlock Text="Bấm Bắt đầu để ghi âm và tự nhận diện ngôn ngữ." Foreground="#667092" HorizontalAlignment="Center"/>
      <Button Content="Dịch thử một câu" Name="Sample" Click="Test" HorizontalAlignment="Center" Margin="0,18,0,0"/>
     </StackPanel>
@@ -67,7 +69,7 @@
     <StackPanel Name="Composer" Visibility="Collapsed">
      <DockPanel Margin="0,0,0,8">
       <Button Content="Dịch" Click="DraftClick" DockPanel.Dock="Right"/>
-      <TextBox Name="Draft" TextChanged="DraftChanged" Padding="9" MaxLength="1200" ToolTip="Gõ câu trả lời bằng tiếng Việt. Bản nháp không được lưu."/>
+      <TextBox Name="Draft" TextChanged="DraftChanged" KeyDown="DraftKey" Padding="9" MaxLength="1200" ToolTip="Gõ câu trả lời bằng tiếng Việt và nhấn Enter để dịch. Bản nháp không được lưu."/>
      </DockPanel>
      <DockPanel Margin="0,0,0,10">
       <Button Content="Sao chép" Click="Copy" DockPanel.Dock="Right"/>
@@ -83,13 +85,25 @@
       <StackPanel Name="PairHost" Orientation="Horizontal" VerticalAlignment="Center">
        <Button Name="Pair" ToolTip="Ngôn ngữ nói và ngôn ngữ hiển thị" Click="OpenLanguages" Padding="11,7"/>
        <Popup Name="Languages" PlacementTarget="{Binding ElementName=Pair}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-5">
-        <Border Background="White" BorderBrush="#DCD9F1" BorderThickness="1" CornerRadius="12" Padding="16" Width="285" TextElement.Foreground="#20243A">
+        <Border Background="White" BorderBrush="#DCD9F1" BorderThickness="1" CornerRadius="12" Padding="16" Width="400" TextElement.Foreground="#20243A">
          <StackPanel>
-          <TextBlock Text="Ngôn ngữ nói" FontWeight="SemiBold" Margin="0,0,0,10"/>
-          <UniformGrid Name="Inputs" Columns="4"/>
+          <StackPanel Name="MicSettings">
+           <DockPanel Margin="0,0,0,8">
+            <CheckBox DockPanel.Dock="Right" Name="CaptureMic" IsChecked="True" Content="Thu micro" Click="CaptureChanged"/>
+            <TextBlock Text="Micro" FontWeight="SemiBold"/>
+           </DockPanel>
+           <UniformGrid Name="Inputs" Columns="6"/>
+          </StackPanel>
+          <StackPanel Name="DesktopSettings" Margin="0,12,0,0">
+           <DockPanel Margin="0,0,0,8">
+            <CheckBox DockPanel.Dock="Right" Name="CaptureDesktop" IsChecked="True" Content="Thu tiếng máy" Click="CaptureChanged"/>
+            <TextBlock Text="Âm thanh máy" FontWeight="SemiBold"/>
+           </DockPanel>
+           <UniformGrid Name="DesktopInputs" Columns="6"/>
+          </StackPanel>
           <Separator Margin="0,14" Background="#E8E6F3"/>
           <TextBlock Text="Hiển thị" FontWeight="SemiBold" Margin="0,0,0,10"/>
-          <UniformGrid Name="Outputs" Columns="3"/>
+          <UniformGrid Name="Outputs" Columns="5"/>
          </StackPanel>
         </Border>
        </Popup>
@@ -97,6 +111,7 @@
       </StackPanel>
       <ComboBox Name="Target" Visibility="Collapsed" ToolTip="Dịch lời trả lời tiếng Việt" SelectedIndex="0" SelectionChanged="TargetChanged" VerticalAlignment="Center">
        <ComboBoxItem>Trả lời · Auto</ComboBoxItem><ComboBoxItem>Trả lời · JA</ComboBoxItem><ComboBoxItem>Trả lời · EN</ComboBoxItem>
+       <ComboBoxItem>Trả lời · ZH</ComboBoxItem><ComboBoxItem>Trả lời · KO</ComboBoxItem>
       </ComboBox>
       <Button Name="Compose" Content="Soạn" Click="ComposeClick" Visibility="Collapsed"/>
      </WrapPanel>
