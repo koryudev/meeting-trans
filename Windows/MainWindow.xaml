@@ -41,7 +41,6 @@
       <ComboBox Name="Source" SelectedIndex="0" SelectionChanged="OnSourceChange">
        <ComboBoxItem>Chỉ micro</ComboBoxItem><ComboBoxItem>Âm thanh máy + micro</ComboBoxItem><ComboBoxItem>Chỉ âm thanh máy</ComboBoxItem>
       </ComboBox>
-      <CheckBox Name="Filter" Content="Khử nhiễu mic" IsChecked="True" ToolTip="Lọc micro trước khi lưu và chép lời. Không thay đổi tiếng máy tính."/>
       <CheckBox Name="Translate" Content="Dịch bằng HY-MT" IsChecked="True"/>
      </WrapPanel>
      <TextBlock Name="Privacy" Foreground="#626A88" TextWrapping="Wrap" Margin="0,7,0,2"/>
@@ -82,9 +81,19 @@
      </StackPanel>
      <WrapPanel>
       <StackPanel Name="PairHost" Orientation="Horizontal" VerticalAlignment="Center">
-       <ComboBox Name="From" ToolTip="Ngôn ngữ nói" SelectedIndex="0" SelectionChanged="PairChanged" Margin="0,0,4,0"/>
-       <TextBlock Text="→" VerticalAlignment="Center" Margin="0,0,5,0"/>
-       <Button Name="To" ToolTip="Chọn ngôn ngữ hiển thị" Click="SelectOutputs" Padding="9,5" Margin="0,0,8,0"/>
+       <Button Name="Pair" ToolTip="Ngôn ngữ nói và ngôn ngữ hiển thị" Click="OpenLanguages" Padding="11,7"/>
+       <Popup Name="Languages" PlacementTarget="{Binding ElementName=Pair}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-5">
+        <Border Background="White" BorderBrush="#DCD9F1" BorderThickness="1" CornerRadius="12" Padding="16" Width="285" TextElement.Foreground="#20243A">
+         <StackPanel>
+          <TextBlock Text="Ngôn ngữ nói" FontWeight="SemiBold" Margin="0,0,0,10"/>
+          <UniformGrid Name="Inputs" Columns="4"/>
+          <Separator Margin="0,14" Background="#E8E6F3"/>
+          <TextBlock Text="Hiển thị" FontWeight="SemiBold" Margin="0,0,0,10"/>
+          <UniformGrid Name="Outputs" Columns="3"/>
+         </StackPanel>
+        </Border>
+       </Popup>
+       <CheckBox Name="Filter" Content="Lọc mic" IsChecked="True" Click="FilterChanged" Margin="10,0,10,0" ToolTip="Khử nhiễu mic trước khi lưu và chép lời. Không thay đổi tiếng máy tính."/>
       </StackPanel>
       <ComboBox Name="Target" Visibility="Collapsed" ToolTip="Dịch lời trả lời tiếng Việt" SelectedIndex="0" SelectionChanged="TargetChanged" VerticalAlignment="Center">
        <ComboBoxItem>Trả lời · Auto</ComboBoxItem><ComboBoxItem>Trả lời · JA</ComboBoxItem><ComboBoxItem>Trả lời · EN</ComboBoxItem>

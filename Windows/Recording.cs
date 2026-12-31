@@ -75,6 +75,11 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
             failed(message);
         }
     }
+    public void SetDenoise(bool enabled)
+    {
+        lock(sync) if (!stopping && !input.Writer.TryWrite(new(enabled ? "filter:on" : "filter:off",Position,[])))
+            Fail("Không thể đổi bộ lọc vì hàng đợi đã đầy.");
+    }
     public void ChangeLanguage(string? language)
     {
         lock(sync) if (!stopping && !input.Writer.TryWrite(new("lang:" + language,Position,[])))
@@ -126,6 +131,11 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
             }
 
             await foreach (var item in input.Reader.ReadAllAsync()) {
+                if (item.Source is "filter:on" or "filter:off") {
+                    denoise=item.Source=="filter:on";
+                    mic?.SetDenoise(denoise);
+                    continue;
+                }
                 if (item.Source.StartsWith("lang:",StringComparison.Ordinal)) {
                     mic?.Flush(); pc?.Flush();
                     language=item.Source.Length==5 ? null : item.Source[5..];
@@ -151,6 +161,12 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
         readonly byte[] zero=new byte[32000];
         long lastFlush;
         public long Position {get;private set;}
+        public void SetDenoise(bool enabled)
+        {
+            if ((filter!=null)==enabled || name!=Mic) return;
+            if (filter!=null && Position>decoded) Write(filter.Finish());
+            filter=MicrophoneFilter.ForTrack(true,enabled);
+        }
         public void Push(Packet item)
         {
             long gap=item.End-item.Samples.Length-Position;

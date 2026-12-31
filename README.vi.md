@@ -1,6 +1,6 @@
 # Meeting Trans
 
-[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [Bản thử nghiệm Windows x64](Windows/README.md) · [English](README.md)
+[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [Tải Windows x64](https://github.com/koryudev/meeting-trans/releases/download/v0.3.0/Meeting-Trans-0.3.0-Windows-x64.zip) · [Hướng dẫn Windows](Windows/README.md) · [English](README.md)
 
 Clip minh họa một cuộc họp bằng giọng tổng hợp. Chữ và bản dịch được ghi lại từ ứng dụng.
 

@@ -116,6 +116,20 @@ static class Checks
                 foreach(float x in received)
                     if(Math.Abs(reader.ReadInt16()/32768f-x)>.0001f) throw new Exception("WAV differs from ASR signal");
             }
+            var switched=new List<float>();
+            using(var track=new Recording.Track(temp.FullName,Recording.Mic,true,(time,samples)=>{
+                if (time!=switched.Count) throw new Exception("Time drift while switching filter");
+                switched.AddRange(samples);
+            },()=>{})) {
+                track.Push(new(Recording.Mic,input.Length,input));
+                track.SetDenoise(false);
+                track.Push(new(Recording.Mic,input.Length*2,input));
+                track.SetDenoise(true);
+                track.Push(new(Recording.Mic,input.Length*3,input));
+                track.Flush();
+            }
+            if (!switched.SequenceEqual(output.Concat(input).Concat(output)))
+                throw new Exception("Switching noise filter lost samples");
         } finally { temp.Delete(true); }
         var converter=new Downmix(48000,2,true);
         var frames=Enumerable.Range(0,30).Sum(_=>converter.Convert(new byte[1024*8],1024*8).Length);

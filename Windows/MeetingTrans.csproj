@@ -8,7 +8,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>MeetingTrans.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <Version>0.3.0</Version>
     <AssemblyName>MeetingTrans</AssemblyName>
     <RootNamespace>MeetingTrans</RootNamespace>
   </PropertyGroup>

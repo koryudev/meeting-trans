@@ -33,8 +33,25 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        From.ItemsSource=new[]{"Auto","EN","VI","JA"};
-        From.SelectedIndex=0;
+        foreach(var code in new[]{"Auto","EN","VI","JA"}) {
+            var input=new RadioButton { Content=code, IsChecked=code=="Auto", GroupName="spoken" };
+            input.Checked+=(_,_)=>{
+                Spoken=code=="Auto" ? null : code.ToLowerInvariant();
+                recording?.ChangeLanguage(Spoken);
+                UpdateTargets();
+            };
+            Inputs.Children.Add(input);
+        }
+        foreach(var code in new[]{"en","vi","ja"}) {
+            var output=new CheckBox {Content=code.ToUpperInvariant(),IsChecked=outputs.Contains(code)};
+            output.Click+=(_,_)=>{
+                if (output.IsChecked==true) outputs.Add(code);
+                else if (outputs.Count>1) outputs.Remove(code);
+                else output.IsChecked=true;
+                UpdateTargets();
+            };
+            Outputs.Children.Add(output);
+        }
         UpdateTargets();
         Directory.CreateDirectory(LocalData.Meetings);
         RefreshHistory();
@@ -55,29 +72,16 @@ public partial class MainWindow : Window
             History.Items.Add(new ListBoxItem{Tag=path,Content=date.ToString("dd/MM/yyyy   HH:mm:ss")});
         }
     }
-    string? Spoken => From.SelectedIndex>0 ? From.SelectedItem.ToString()!.ToLowerInvariant() : null;
+    string? Spoken {get;set;}
     readonly List<string> outputs=["en","vi"];
-    void UpdateTargets() => To.Content=string.Join(", ",outputs).ToUpperInvariant();
-    void SelectOutputs(object sender,RoutedEventArgs e)
+    void UpdateTargets() => Pair.Content=(Spoken?.ToUpperInvariant() ?? "Auto")+"  →  "+string.Join(" + ",outputs).ToUpperInvariant()+"  ⌄";
+    void OpenLanguages(object sender,RoutedEventArgs e) => Languages.IsOpen=true;
+    void FilterChanged(object sender,RoutedEventArgs e)
     {
-        var menu=new ContextMenu {PlacementTarget=To,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
-        foreach (var lang in new[]{"en","vi","ja"}) {
-            var item=new MenuItem {Header=lang.ToUpperInvariant(),IsCheckable=true,IsChecked=outputs.Contains(lang),StaysOpenOnClick=true};
-            item.Click+=(_,_)=>{
-                if (item.IsChecked) outputs.Add(lang);
-                else if (outputs.Count>1) outputs.Remove(lang);
-                else item.IsChecked=true;
-                UpdateTargets();
-            };
-            menu.Items.Add(item);
-        }
-        menu.IsOpen=true;
+        recording?.SetDenoise(Filter.IsChecked==true);
+        if (recording!=null && !paused) Status.Text=Listening;
     }
-    void PairChanged(object sender,SelectionChangedEventArgs e)
-    {
-        if (From==null || To==null) return;
-        if (sender==From) recording?.ChangeLanguage(Spoken);
-    }
+    string Listening => "Đang nghe · "+((ComboBoxItem)Source.SelectedItem).Content+(DenoiseMicrophone ? " · Khử nhiễu mic" : "");
     void OnSourceChange(object sender,SelectionChangedEventArgs e) { if (Filter!=null && Privacy!=null) UpdatePrivacy(); }
     internal bool DenoiseMicrophone => Source.SelectedIndex is 0 or 1 && Filter.IsChecked==true;
     void UpdatePrivacy()
@@ -89,6 +93,7 @@ public partial class MainWindow : Window
     void Lock(bool value)
     {
         busy=value;
+        PairHost.IsEnabled=!value;
         if (!value && closeRequested) { closeRequested=false; Dispatcher.InvokeAsync(Close); }
         Setup.IsEnabled=New.IsEnabled=History.IsEnabled=!value && recording==null;
         StartStop.IsEnabled=Pause.IsEnabled=Sample.IsEnabled=Target.IsEnabled=!value;
@@ -141,8 +146,7 @@ public partial class MainWindow : Window
             recording.Start(Source.SelectedIndex!=2,Source.SelectedIndex!=0);
             Setup.Visibility=Intro.Visibility=Visibility.Collapsed;
             Heading.Text="Cuộc họp đang diễn ra";
-            Status.Text="Đang nghe · "+((ComboBoxItem)Source.SelectedItem).Content+
-                (DenoiseMicrophone ? " · Khử nhiễu mic" : "");
+            Status.Text=Listening;
             StartStop.Content="■  Dừng và lưu";
             Compose.Visibility=ShowIf(Translate.IsChecked==true);
             Pause.Visibility=Visibility.Visible;
@@ -166,8 +170,7 @@ public partial class MainWindow : Window
         Setup.Visibility=ShowIf(paused);
         Setup.IsEnabled=paused;
         Translate.IsEnabled=false;
-        Filter.Visibility=Visibility.Collapsed;
-        Status.Text=paused ? "Chọn lại nguồn âm thanh rồi bấm Tiếp tục." : "Đang nghe · "+((ComboBoxItem)Source.SelectedItem).Content+(DenoiseMicrophone ? " · Khử nhiễu mic" : "");
+        Status.Text=paused ? "Chọn lại nguồn âm thanh rồi bấm Tiếp tục." : Listening;
         Pause.Content=paused ? "Tiếp tục" : "Tạm dừng";
         Heading.Text=paused ? "Đã tạm dừng" : "Cuộc họp đang diễn ra";
     }
@@ -232,8 +235,6 @@ public partial class MainWindow : Window
                 Save();
                 Draw();
             }
-            Save();
-            Draw();
         } catch(Exception ex) {Status.Text="Đã giữ nguyên văn. "+ex.Message;}
     }
     void Save()
@@ -304,6 +305,11 @@ public partial class MainWindow : Window
     internal void CheckOverlay()
     {
         Show();
+        Languages.IsOpen=true;
+        ((RadioButton)Inputs.Children[1]).IsChecked=true;
+        if (Spoken!="en" || !Languages.IsOpen || !Pair.Content.ToString()!.Contains("EN + VI"))
+            throw new Exception("Caption picker failed");
+        Languages.IsOpen=false;
         OpenOverlay();
         if(IsVisible || panel?.IsVisible!=true) throw new Exception("Overlay did not hide main");
         panel.Close();
