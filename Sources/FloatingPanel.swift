@@ -574,8 +574,7 @@ private struct FloatingContents: View {
     }
 
     private func options(meeting: Meeting?, turn: TranscriptTurn?) -> some View {
-        let auto = model.automaticReplyTarget.map { ui("Auto · \($0.label)", "Tự động · \($0.label)") } ?? ui("Auto", "Tự động")
-        return Menu {
+        Menu {
             Section(ui("Capture in Meeting Trans", "Thu âm trong Meeting Trans")) {
                 ForEach(AudioSource.allCases.filter { $0 == .microphone || model.mode.needsAppAudio }, id: \.self) { source in
                     Button { model.toggleSource(source) } label: {
@@ -585,15 +584,6 @@ private struct FloatingContents: View {
                 }
             }
             Divider()
-            Picker(ui("Translate my reply to", "Dịch lời tôi sang"), selection: Binding(
-                get: { model.replyOverride }, set: model.setReplyOverride
-            )) {
-                Text(auto).tag(nil as MeetingLanguage?)
-                ForEach(MeetingLanguage.replyTargets) { language in
-                    Text(language.label).tag(Optional(language))
-                }
-            }
-            .disabled(model.activeMeeting == nil)
             if meeting?.mode.needsAppAudio == true {
                 Text(ui("Mute your meeting mic before rehearsing", "Tắt mic trong ứng dụng họp trước khi nói nháp"))
             }

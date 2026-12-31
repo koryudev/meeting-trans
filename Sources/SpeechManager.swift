@@ -1,5 +1,34 @@
 import SwiftUI
 
+struct VietnameseASRPicker: View {
+    @ObservedObject var model: MeetingModel
+
+    var body: some View {
+        if model.enabledSpeech.contains(.vietnamese) {
+            HStack {
+                Text(ui("Vietnamese ASR", "Nhận dạng tiếng Việt"))
+                Spacer()
+                if model.activeMeeting != nil {
+                    Text(model.preferredVietnameseASR.rawValue).foregroundStyle(.secondary)
+                } else {
+                    Picker(ui("Vietnamese ASR", "Nhận dạng tiếng Việt"), selection: Binding(
+                        get: { model.vietnameseASR }, set: model.selectVietnameseASR
+                    )) {
+                        ForEach(MeetingModel.VietnameseASR.allCases, id: \.self) { choice in
+                            Text(choice == .automatic ? "Auto · " + model.automaticVietnameseASR.rawValue : choice.rawValue)
+                                .tag(choice)
+                                .disabled(choice == .gipformer && !model.gipformerInstalled)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 165)
+                    .disabled(model.isBusy)
+                }
+            }
+        }
+    }
+}
+
 struct SpeechManager: View {
     @ObservedObject var model: MeetingModel
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +53,7 @@ struct SpeechManager: View {
             Text(ui("Download the languages you need. Sizes include missing shared files. Auto uses only enabled languages.",
                     "Tự chọn từng tiếng để tải. Dung lượng đã gồm các tệp dùng chung còn thiếu. Auto chỉ dùng các tiếng đang bật."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VietnameseASRPicker(model: model).disabled(task != nil)
             TextField(ui("Search by name or code", "Tìm theo tên hoặc mã ngôn ngữ"), text: $query)
                 .textFieldStyle(.roundedBorder).disabled(task != nil)
             ScrollView {
@@ -33,7 +63,7 @@ struct SpeechManager: View {
                         row(.language(language), title: language.label, detail: language.rawValue.uppercased())
                         if language == .vietnamese && model.enabledSpeech.contains(language) &&
                             Bundle.main.resourceURL.map({ FileManager.default.isExecutableFile(atPath: $0.appending(path: "Gipformer/meeting-gipformer").path) }) == true {
-                            row(.gipformer, title: ui("Gipformer · Optional for Vietnamese", "Gipformer · Bổ sung cho tiếng Việt"),
+                            row(.gipformer, title: ui("Gipformer · Live Vietnamese captions", "Gipformer · Phụ đề trực tiếp tiếng Việt"),
                                 detail: ui("CC BY-NC 4.0 · Non-commercial", "CC BY-NC 4.0 · Phi thương mại"))
                         }
                     }

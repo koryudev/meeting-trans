@@ -816,7 +816,9 @@ struct MVPChecks {
         print("PASS Gipformer VI mic + desktop, Auto, archive, silence and quiet speech")
 
         let long = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese, gipformer: gip)
-        for i in 0..<7 {
+        // The current 2.69 s fixture needs more than seven repetitions to cross the 19 s limit.
+        let repetitions = Int(21 * 48_000 / raw.count) + 1
+        for i in 0..<repetitions {
             long.receive(PCMChunk(source: .microphone, rate: 48_000, pts: Double(i * raw.count) / 48_000,
                                   samples: raw))
         }
@@ -824,9 +826,9 @@ struct MVPChecks {
         let lines = long.drain().segments
         let words = lines.map(\.text).joined(separator: " ").lowercased()
         try check(lines.count >= 2 && zip(lines, lines.dropFirst()).allSatisfy { $0.end <= $1.start }
-                  && words.components(separatedBy: "báo cáo").count == 8
-                  && words.components(separatedBy: "thứ sáu").count == 8,
-                  "Keep all seven Vietnamese phrases across a bounded cut. Got \(words)")
+                  && words.components(separatedBy: "báo cáo").count == repetitions + 1
+                  && words.components(separatedBy: "thứ sáu").count == repetitions + 1,
+                  "Keep all \(repetitions) Vietnamese phrases across a bounded cut. Got \(lines.count) lines: \(words)")
         print("PASS Gipformer long VI turn, ordered timestamps and no duplicated or dropped phrases")
 
         func recognize(with engine: Gipformer?) async throws -> String {
@@ -1226,7 +1228,7 @@ struct MVPChecks {
         // A turn ID alone cannot distinguish the opening line from a line several screens down.
         try await model.close(meeting.id)
         let long = Segment(source: .desktop, start: 1, end: 8, text: "Long turn", language: .english,
-                           translation: String(repeating: "Chúng ta sẽ gửi báo cáo vào thứ Sáu. ", count: 48),
+                           translation: String(repeating: "Chúng ta sẽ gửi báo cáo vào thứ Sáu. ", count: 120),
                            translationState: .translated)
         let wrapped = Meeting(startedAt: Date(), language: .automatic, mode: .brave, segments: [long, turn(10)])
         try await model.begin(wrapped)
@@ -1465,7 +1467,9 @@ struct MVPChecks {
         model.ingest(TranscriptBatch(segments: [counterpart], pendingStarts: [:]), meetingID: meeting.id)
         try await waitFor(.translated, in: model, segmentIndex: 2)
         model.draft.text = "Câu trả lời có ngữ cảnh"
-        try check(model.draftReplyTarget == .japanese, "Finalized counterpart unlocks typed automatic routing")
+        try check(model.draftReplyTarget == .english, "Manual selection survives a new counterpart language")
+        model.setReplyOverride(nil)
+        try check(model.draftReplyTarget == .japanese, "Auto resumes routing from the finalized counterpart")
         guard let automatic = model.translateDraft() else { throw Failure("Expected counterpart draft target") }
         await automatic.value
         let total = await fake.count
@@ -1539,8 +1543,8 @@ struct MVPChecks {
         guard let offline = model.translateDraft(target: .english) else { throw Failure("Expected offline request") }
         try await fake.waitForRequests(3)
         let chosen = await fake.requests.last
-        try check(chosen?.target == "en" && model.replyOverride == .japanese,
-                  "An explicit draft choice applies only to that request")
+        try check(chosen?.target == "en" && model.replyOverride == .english,
+                  "An explicit draft choice updates the meeting language")
         await fake.finish(2)
         await offline.value
         try check(model.draft.error?.contains(ui("Lost connection", "Mất kết nối")) == true && model.draft.text == "Tôi sẽ thử lại",
@@ -1558,16 +1562,20 @@ struct MVPChecks {
         guard let cleared = model.translateDraft() else { throw Failure("Expected request before clear") }
         try await fake.waitForRequests(5)
         model.clearDraft()
+        try check(model.draftReplyTarget == .english, "Clearing the draft preserves the meeting language")
         await fake.finish(4, text: "Cleared request")
         await cleared.value
         try check(model.draft.text.isEmpty && model.draft.result == nil, "Clear invalidates pending work")
         model.draft.text = "Phiên cũ"
         guard let staleSession = model.translateDraft() else { throw Failure("Expected request before stop") }
         try await fake.waitForRequests(6)
+        let reused = await fake.requests.last
+        try check(reused?.target == "en", "The next draft reuses the selected language")
         try await model.close(first.id)
         try check(model.draft.text.isEmpty && !model.isTranslatingDraft, "Ending the meeting clears the composer")
         let second = Meeting(startedAt: Date(), language: .automatic, mode: .brave)
         try await model.begin(second)
+        try check(model.draftReplyTarget == nil && model.replyOverride == nil, "New meetings start in Auto")
         let context = Segment(source: .desktop, start: 0, end: 1, text: "Spoken context", language: .english)
         model.selectProvider(.off)
         model.ingest(TranscriptBatch(segments: [context], pendingStarts: [:]), meetingID: second.id)
@@ -1952,8 +1960,12 @@ struct MVPChecks {
             let model = try TinyASRModel(language: language, directory: resources)
             let runner = TranscriptRunner(models: .manual(model), origin: 150)
             var pts = 150.0
+            // Desktop and mic use different VAD windows. Measure the timestamp
+            // shift against the same desktop audio with no input delay.
+            let baseline = language == .japanese ? TranscriptRunner(models: .manual(model), origin: 150) : nil
             let sources: [AudioSource] = language == .english ? [.microphone] : [.microphone, .desktop]
             func push(_ samples: [Float], rate: Double = 48_000) {
+                baseline?.receive(PCMChunk(source: .desktop, rate: rate, pts: pts, samples: samples))
                 for source in sources {
                     runner.receive(PCMChunk(source: source, rate: rate,
                                             pts: pts + (source == .desktop ? 0.4 : 0), samples: samples))
@@ -1992,10 +2004,13 @@ struct MVPChecks {
                     print(String(format: "  %.3f–%.3f s  %@", segment.start, segment.end, segment.text))
                 }
             }
-            if language == .japanese {
+            if let baseline {
+                await baseline.finish()
+                guard let reference = baseline.drain().segments.first else { throw Failure("Missing desktop reference") }
                 let mic = batch.segments.first { $0.source == .microphone }!
                 let desktop = batch.segments.first { $0.source == .desktop }!
-                try check(abs(desktop.start - mic.start - 0.4) < 0.01 && desktop.start < mic.end,
+                try check(abs(desktop.start - reference.start - 0.4) < 0.01
+                          && abs(mic.start - reference.start) < 0.05 && desktop.start < mic.end,
                           "Source timestamp offset and overlap")
             }
         }

@@ -612,7 +612,6 @@ private struct MainMeetingView: View {
     @ViewBuilder private var footer: some View {
         if isLivePage {
             if hasLiveMeeting {
-                replyMenu
                 if !composer.isExpanded {
                     Button { composer.open() } label: {
                         Label(ui("Draft reply", "Soạn câu trả lời"), systemImage: "keyboard")
@@ -664,34 +663,6 @@ private struct MainMeetingView: View {
                 meetings.selectedMeeting = meetings.activeMeeting
             }
             .buttonStyle(MeetingButtonStyle(tone: .accent))
-        }
-    }
-
-    private var replyMenu: some View {
-        let auto = meetings.automaticReplyTarget.map { ui("Auto · \($0.label)", "Tự động · \($0.label)") } ?? ui("Auto", "Tự động")
-        return HStack(spacing: 9) {
-            Text(ui("Reply", "Trả lời")).fixedSize()
-            Menu {
-                Picker(ui("Translate my reply to", "Dịch lời tôi sang"), selection: Binding(
-                    get: { meetings.replyOverride }, set: meetings.setReplyOverride
-                )) {
-                    Text(auto).tag(nil as MeetingLanguage?)
-                    ForEach(MeetingLanguage.replyTargets) { language in
-                        Text(language.label).tag(Optional(language))
-                    }
-                }
-                if meetings.mode.needsAppAudio {
-                    Divider()
-                    Text(ui("Mute your meeting mic before rehearsing", "Tắt mic trong ứng dụng họp trước khi nói nháp"))
-                }
-            } label: {
-                Text(meetings.replyOverride?.label ?? auto)
-            }
-            .menuStyle(.borderlessButton)
-            .foregroundStyle(MeetingPalette.accent)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(MeetingPalette.accentBackground, in: RoundedRectangle(cornerRadius: 8))
-            .fixedSize()
         }
     }
 

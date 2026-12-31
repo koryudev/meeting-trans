@@ -38,8 +38,8 @@ struct ReplyComposer: View {
     enum Appearance {
         case light, dark
 
-        var background: Color { self == .light ? Color(red: 0.98, green: 0.98, blue: 1) : .white.opacity(0.06) }
-        var border: Color { self == .light ? Color(red: 0.92, green: 0.91, blue: 0.96) : .white.opacity(0.16) }
+        var background: Color { self == .light ? .white : .white.opacity(0.06) }
+        var border: Color { self == .light ? .black.opacity(0.12) : .white.opacity(0.16) }
         var reply: Color { self == .light ? Color(red: 0.03, green: 0.45, blue: 0.41) : .mint }
     }
 
@@ -59,61 +59,15 @@ struct ReplyComposer: View {
         Group {
             if let opening = presentation.opening, model.activeMeeting != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text(ui("Draft reply", "Soạn câu trả lời")).font(.subheadline.weight(.semibold))
-                        Spacer(minLength: 0)
-                        targetMenu
-                        Button {
-                            presentation.collapse()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                        }
-                        .help(ui("Collapse editor", "Thu gọn ô soạn"))
-                        .accessibilityLabel(ui("Collapse editor", "Thu gọn ô soạn"))
-                    }
-                    HStack(spacing: 4) {
-                        ReplyDraftEditor(model: model, presentation: presentation, opening: opening,
-                                         dark: appearance == .dark, translate: { translate() })
-                            .frame(minHeight: 48, idealHeight: 48, maxHeight: 56)
-                            .accessibilityLabel(ui("Vietnamese reply", "Câu trả lời tiếng Việt"))
-                        let disabled = model.isBusy || model.isTranslatingDraft || draftIsBlank
-                        Button { translate() } label: {
-                            Image(systemName: "translate")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(MeetingPalette.accent, in: RoundedRectangle(cornerRadius: 7))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(disabled)
-                        .opacity(disabled ? 0.45 : 1)
-                        .accessibilityLabel(ui("Translate", "Dịch"))
-                        .help(ui("Translate (Enter)", "Dịch (Enter)"))
-                        .padding(.trailing, 7)
-                    }
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(appearance.border)
-                        .allowsHitTesting(false))
-                    if model.draft.needsTarget && model.draftReplyTarget == nil {
-                        HStack(spacing: 8) {
-                            Text(ui("Translate to which language?", "Dịch sang ngôn ngữ nào?"))
-                            Spacer(minLength: 0)
-                            Menu(ui("Choose language", "Chọn ngôn ngữ")) {
-                                ForEach(MeetingLanguage.replyTargets) { language in
-                                    Button(language.label) { translate(to: language) }
-                                }
-                            }.fixedSize()
-                        }
-                        .font(.caption)
-                    }
+                    input(opening)
                     if let error = model.draft.error {
                         Label(error, systemImage: "exclamationmark.circle")
                             .font(.caption)
                             .foregroundStyle(appearance == .light ? Color(red: 0.53, green: 0.27, blue: 0.05) : .orange)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else if model.isTranslatingDraft {
-                        Text(ui("Translating…", "Đang dịch…")).font(.caption).foregroundStyle(.secondary)
                     }
                     if let result = model.draft.result, let target = model.draft.resultTarget {
+                        Divider()
                         HStack(alignment: .top, spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(target.label).font(.caption.weight(.semibold))
@@ -135,9 +89,17 @@ struct ReplyComposer: View {
                     }
                 }
                 .controlSize(.small)
-                .padding(10)
-                .background(appearance.background, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(appearance.border).allowsHitTesting(false))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(appearance.background)
+                        .shadow(color: .black.opacity(0.05), radius: 3, y: 1)
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(appearance.border).allowsHitTesting(false)
+                }
                 .environment(\.colorScheme, appearance == .light ? .light : .dark)
             } else if showsOpenButton, model.activeMeeting != nil {
                 Button {
@@ -154,6 +116,58 @@ struct ReplyComposer: View {
         }
     }
 
+    private func input(_ opening: UUID) -> some View {
+        let disabled = model.isBusy || model.isTranslatingDraft || draftIsBlank
+        return VStack(spacing: 6) {
+            ReplyDraftEditor(model: model, presentation: presentation, opening: opening,
+                             dark: appearance == .dark, translate: { translate() })
+                .frame(height: 44)
+                .overlay(alignment: .topLeading) {
+                    if model.draft.text.isEmpty {
+                        Text(ui("Write a reply in Vietnamese…", "Nhập câu trả lời bằng tiếng Việt…"))
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 7).padding(.top, 5)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(ui("Vietnamese reply", "Câu trả lời tiếng Việt"))
+            HStack(spacing: 6) {
+                targetMenu
+                Spacer(minLength: 0)
+                Button { presentation.collapse() } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28).contentShape(Circle())
+                }
+                .accessibilityLabel(ui("Collapse editor", "Thu gọn ô soạn"))
+                .help(ui("Collapse editor (Esc)", "Thu gọn ô soạn (Esc)"))
+                Button { translate() } label: {
+                    ZStack {
+                        Circle().fill(Color.primary.opacity(disabled ? 0.07 : 1))
+                        if model.isTranslatingDraft {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "translate")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(disabled ? Color.secondary : (appearance == .light ? Color.white : Color.black))
+                        }
+                    }
+                    .frame(width: 32, height: 32)
+                }
+                .disabled(disabled)
+                .accessibilityLabel(model.isTranslatingDraft ? ui("Translating…", "Đang dịch…") : ui("Translate", "Dịch"))
+                .help(ui("Translate (Enter)", "Dịch (Enter)"))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var needsLanguage: Bool {
+        model.draft.needsTarget && model.draftReplyTarget == nil
+    }
+
     private var draftIsBlank: Bool {
         model.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -165,19 +179,33 @@ struct ReplyComposer: View {
                 Button(language.label) { chooseOverride(language) }
             }
         } label: {
-            Text("VI → \(targetLabel)")
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Image(systemName: "globe")
+                Text("VI → \(targetLabel)").lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(needsLanguage ? (appearance == .light ? MeetingPalette.accent : Color.mint) : Color.secondary)
+            .padding(.horizontal, 7).frame(height: 28)
+            .background(Color.primary.opacity(needsLanguage ? 0.07 : 0), in: Capsule())
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel(ui("Reply language", "Đích dịch câu trả lời"))
     }
 
     private var targetLabel: String {
         if let override = model.replyOverride { return override.label }
-        return model.draftReplyTarget.map { ui("Auto · \($0.label)", "Tự động · \($0.label)") } ?? ui("Select language", "Chọn đích")
+        return model.draftReplyTarget.map { ui("Auto · \($0.label)", "Tự động · \($0.label)") } ?? (needsLanguage ? ui("Choose language to translate", "Chọn ngôn ngữ để dịch") : ui("Auto", "Tự động"))
     }
 
     private func chooseOverride(_ choice: MeetingLanguage?) {
+        if needsLanguage, let choice {
+            translate(to: choice)
+            return
+        }
         model.setReplyOverride(choice)
         model.draft.needsTarget = false
     }
@@ -205,11 +233,11 @@ private struct ReplyDraftEditor: NSViewRepresentable {
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isContinuousSpellCheckingEnabled = false
         editor.writingToolsBehavior = .none
-        editor.font = .systemFont(ofSize: 13)
+        editor.font = .systemFont(ofSize: 14)
         editor.textColor = dark ? .white : .labelColor
         editor.insertionPointColor = editor.textColor ?? .labelColor
         editor.drawsBackground = false
-        editor.textContainerInset = NSSize(width: 4, height: 5)
+        editor.textContainerInset = NSSize(width: 2, height: 5)
         editor.isVerticallyResizable = true
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
@@ -217,6 +245,7 @@ private struct ReplyDraftEditor: NSViewRepresentable {
         scroll.drawsBackground = false
         scroll.documentView = editor
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         return scroll
     }
 

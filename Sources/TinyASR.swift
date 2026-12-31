@@ -28,6 +28,35 @@ final class TinyASRModel: @unchecked Sendable {
     }
 
     deinit { tinyasr_free(handle) }
+
+    // A streaming commit can jump over a quiet interjection between louder
+    // speakers. Recheck only voiced, unclaimed audio between two timed words.
+    fileprivate func words(inGap samples: ArraySlice<Float>, startingAt start: Double) -> [ASREvent.Word] {
+        let audio = Array(samples)
+        guard detector.hasSpeech(audio) else { return [] }
+        var error = [CChar](repeating: 0, count: 256)
+        guard let file = tinyasr_file_new(handle, language.rawValue, 0, &error, error.count) else { return [] }
+        defer { tinyasr_file_free(file) }
+        let lead = 2_560
+        let padded = [Float](repeating: 0, count: lead) + audio + [Float](repeating: 0, count: 4_800)
+        padded.withUnsafeBufferPointer { tinyasr_file_push(file, $0.baseAddress, $0.count) }
+        tinyasr_file_finish(file)
+        var words: [ASREvent.Word] = []
+        let offset = Double(lead) / 16_000
+        let duration = Double(samples.count) / 16_000
+        while let response = tinyasr_file_next(file) {
+            guard let chunk = try? JSONDecoder().decode([ASREvent.Word].self, from: Data(String(cString: response).utf8))
+            else { return [] }
+            for word in chunk {
+                let from = max(0, word.start - offset)
+                let to = min(duration, word.end - offset)
+                if to > from {
+                    words.append(.init(text: word.text, start: start + from, end: start + to, join: word.join))
+                }
+            }
+        }
+        return words
+    }
 }
 
 enum TranscriptModels: Sendable {
@@ -326,8 +355,10 @@ struct TranscriptBatch {
 private final class StreamingSource {
     private static let rate = 16_000.0
     private static let block = 320
-    static let preRoll = 7_680
-    private static let vadWindow = 7_680
+    // Browser audio can mix speech with sustained background noise. Keep enough
+    // context for Silero to recognize the voice and retain its onset for ASR.
+    private static let shortVADWindow = 7_680
+    let vadWindow: Int
     private static let vadStride = 1_280
     // At 16 kHz, wait for 700 ms of detected quiet for a brief reply or
     // a native end-of-utterance hint, otherwise wait 800 ms.
@@ -357,17 +388,30 @@ private final class StreamingSource {
         var samples: [Float]
         var voiced = 0
         var quiet = 0
+        var lowEnergyFrames = 0
         var checkedAt = 0
         var probability: Float = 0
         var decoder: TinySourceSession?
         var firstWord: Double?
         var lastWord: Double?
+        var timedWords: [ASREvent.Word] = []
         var endSuggested = false
         var ungated = false
         var tracksBrief = false
         var leadingFrames = 0
         var briefOpen: [ASREvent.Word] = []
         var vietnamesePass: Gipformer.Request?
+        var livePass: Gipformer.Request?
+        var liveSubmittedAt = 0
+        var liveText: String?
+        var liveRevision = 0
+
+        mutating func setLiveText(_ text: String?) {
+            guard liveText != text else { return }
+            liveText = text
+            line.revision += 1
+            liveRevision = line.revision
+        }
     }
 
     private let source: AudioSource
@@ -393,6 +437,7 @@ private final class StreamingSource {
     init(source: AudioSource, models: TranscriptModels, fixed: MeetingLanguage?, origin: Double, after: Double = 0,
          exact: Bool = false, gipformer: Gipformer? = nil) {
         self.source = source
+        vadWindow = source == .desktop ? 16_384 : Self.shortVADWindow
         self.models = models
         self.gipformer = gipformer
         self.fixed = fixed
@@ -401,7 +446,38 @@ private final class StreamingSource {
         lastCommitEnd = after
     }
 
-    var preview: LiveUtterance? { turn?.line }
+    var preview: LiveUtterance? {
+        guard let current = turn else { return nil }
+        var line = current.line
+        if let text = current.liveText {
+            line.committed = []
+            line.open = [text]
+            line.tail = []
+            // Hidden TinyASR updates must not restart translation of the same text.
+            line.revision = current.liveRevision
+        }
+        return line
+    }
+
+    // Only the live runner requests previews. Each request belongs to one
+    // turn, so a late result cannot replace a finalized or corrected line.
+    func updateVietnamesePreview() {
+        guard let gipformer, var current = turn, current.line.language == .vietnamese,
+              !current.line.languageIsUncertain else { return }
+        let elapsed = current.samples.count - current.liveSubmittedAt
+        if let pass = current.livePass, pass.isReady {
+            current.livePass = nil
+            current.setLiveText(elapsed < 16_000 ? pass.result() : nil)
+        } else if elapsed >= 16_000 {
+            current.setLiveText(nil)
+        }
+        if elapsed >= 8_000, current.livePass == nil, current.vietnamesePass == nil {
+            current.livePass = gipformer.submit(current.samples[...])
+            current.liveSubmittedAt = current.samples.count
+            if current.livePass == nil { current.setLiveText(nil) }
+        }
+        turn = current
+    }
     var processedThrough: Double? { lastSampleEnd.map { max(0, $0 - origin) } }
 
     func selectLanguage(_ language: MeetingLanguage?) throws {
@@ -485,8 +561,19 @@ private final class StreamingSource {
             vadFrames.append(contentsOf: frames)
             untilVAD -= frames.count
             if untilVAD <= 0 {
-                vadFrames = Array(vadFrames.suffix(Self.vadWindow))
-                hasSpeech = models.detector.hasSpeech(vadFrames)
+                vadFrames = Array(vadFrames.suffix(vadWindow))
+                // At a quiet endpoint, older speech in the long window would
+                // keep a finished caption open. Use the original short gate there.
+                let recent = vadFrames.suffix(Self.vadStride)
+                if source == .desktop, let turn, turn.voiced >= Self.shortVADWindow,
+                   recent.allSatisfy({ $0 == 0 }) {
+                    hasSpeech = false
+                } else if vadFrames.count > Self.shortVADWindow,
+                   recent.reduce(Float.zero, { $0 + $1 * $1 }) < Float(recent.count) * 0.004 * 0.004 {
+                    hasSpeech = models.detector.hasSpeech(Array(vadFrames.suffix(Self.shortVADWindow)))
+                } else {
+                    hasSpeech = models.detector.hasSpeech(vadFrames)
+                }
                 untilVAD += Self.vadStride
             }
         }
@@ -500,8 +587,8 @@ private final class StreamingSource {
                 // A short onset may not trigger Silero until speech resumes. Keep
                 // that onset through one quiet interval and one VAD window.
                 let limit = brief?.interrupted == true
-                    ? Self.briefMaximum + Self.pause + Self.vadWindow + Self.vadStride
-                    : Self.preRoll
+                    ? Self.briefMaximum + Self.pause + vadWindow + Self.vadStride
+                    : vadWindow
                 preRoll = Array((preRoll + frames).suffix(limit))
             }
             return
@@ -513,6 +600,11 @@ private final class StreamingSource {
         current.samples.append(contentsOf: frames)
         current.line.end = max(current.line.start, nextFrameTime + Double(frames.count) / Self.rate)
         current.quiet = hasSpeech ? 0 : current.quiet + frames.count
+        if !exact, source == .microphone {
+            let power = frames.reduce(Float.zero) { $0 + $1 * $1 }
+            current.lowEnergyFrames = power <= Float(frames.count) * 0.009 * 0.009
+                ? current.lowEnergyFrames + frames.count : 0
+        }
         if hasSpeech {
             current.voiced += frames.count
             current.endSuggested = false
@@ -530,7 +622,18 @@ private final class StreamingSource {
         }
         turn = current
 
-        if current.samples.count >= Self.forceSplit || (!exact && shouldEnd(current)) {
+        let ended = !exact && shouldEnd(current)
+        if !ended, !exact, source == .desktop, current.samples.count >= Self.splitAfter,
+           current.line.language == .vietnamese, gipformer != nil {
+            // Keep decoding through speech. A 23 s ceiling leaves headroom
+            // for Gipformer's 25 s input limit on continuous audio.
+            if current.samples.count >= 23 * 16_000 || vietnamesePause(in: current.samples) {
+                try finishTurn()
+                turn = Turn(line: makeLine(start: current.line.end, end: current.line.end), samples: [])
+            }
+            return
+        }
+        if current.samples.count >= Self.forceSplit || ended {
             if current.endSuggested {
                 try finishTurn()
             } else {
@@ -558,13 +661,33 @@ private final class StreamingSource {
         }
     }
 
+    private func vietnamesePause(in samples: [Float]) -> Bool {
+        // Compare the last 200 ms with the preceding 800 ms, once per VAD stride.
+        let pauseFrames = 3_200
+        let contextFrames = 12_800
+        guard samples.count % Self.vadStride < Self.block else { return false }
+        let recent = samples.suffix(pauseFrames)
+        let context = samples.dropLast(pauseFrames).suffix(contextFrames)
+        let quietPower = recent.reduce(Float.zero) { $0 + $1 * $1 } / Float(recent.count)
+        let speechPower = context.reduce(Float.zero) { $0 + $1 * $1 } / Float(context.count)
+        return quietPower <= 0.035 * 0.035 && quietPower < speechPower * 0.063
+    }
+
     private func shouldEnd(_ current: Turn) -> Bool {
-        let limit = current.endSuggested || current.tracksBrief ? Self.shortPause : Self.pause
+        // Leave room for Vietnamese speakers to resume after an 800 ms pause.
+        let vietnameseMic = source == .microphone && current.line.language == .vietnamese && gipformer != nil
+        let limit = vietnameseMic ? Int(Self.rate * 0.95)
+            : (current.endSuggested || current.tracksBrief ? Self.shortPause : Self.pause)
+        // A trailing analysis window can still contain the previous syllable.
+        // Count the low-level PCM already inside it once VAD confirms quiet.
+        if source == .microphone, current.quiet >= 3 * Self.vadStride && current.lowEnergyFrames >= limit {
+            return true
+        }
         guard current.quiet >= limit else { return false }
         // Silero needs several frames to confirm resumed speech. A rise above
         // the noise floor buys it one more window, so a new syllable isn't
         // split between two turns. Steady background noise can't hold a line.
-        guard current.quiet < limit + Self.vadWindow else { return true }
+        guard current.quiet < limit + Self.shortVADWindow else { return true }
         let gap = current.samples.suffix(current.quiet)
         let window = 3 * Self.vadStride
         let baseline = gap.prefix(window).reduce(Float.zero) { $0 + $1 * $1 }
@@ -643,7 +766,7 @@ private final class StreamingSource {
     }
 
     private func makeTurn() -> Turn {
-        let lead = max(preRoll.count, 2_400, min(Self.preRoll, preRoll.count + Self.vadStride))
+        let lead = max(preRoll.count, 2_400, min(vadWindow, preRoll.count + Self.vadStride))
         let start = nextFrameTime - Double(lead) / Self.rate
         let line = makeLine(start: start, end: nextFrameTime)
         let padding = lead - preRoll.count
@@ -686,7 +809,11 @@ private final class StreamingSource {
         current.line.setLanguage(selection, uncertain: uncertain)
         if current.decoder == nil || current.decoder?.language != selection {
             current.vietnamesePass = nil
+            current.livePass = nil
+            current.liveSubmittedAt = 0
+            current.setLiveText(nil)
             if selection == .vietnamese { gipformer?.prepare() }
+            current.timedWords.removeAll()
             current.firstWord = nil
             current.lastWord = nil
             current.endSuggested = false
@@ -706,6 +833,13 @@ private final class StreamingSource {
             switch event.type {
             case "commit", "replace":
                 guard let first = event.words?.first, let last = event.words?.last else { continue }
+                if source == .desktop, !exact, let words = event.words {
+                    if event.type == "replace" { current.timedWords.removeAll() }
+                    if !current.line.languageIsUncertain, language != .vietnamese {
+                        event.words = fillingSpeechGaps(in: words, turn: current, language: language)
+                    }
+                    current.timedWords += event.words ?? words
+                }
                 if current.firstWord == nil || event.type == "replace" { current.firstWord = first.start }
                 current.lastWord = last.end
             case "partial":
@@ -721,6 +855,23 @@ private final class StreamingSource {
             }
             current.line.apply(event, language: language)
         }
+    }
+
+    private func fillingSpeechGaps(in words: [ASREvent.Word], turn: Turn, language: MeetingLanguage) -> [ASREvent.Word] {
+        var result: [ASREvent.Word] = []
+        var previousEnd = turn.timedWords.last?.end
+        for word in words {
+            if let end = previousEnd, end >= 0, (1...8).contains(word.start - end),
+               word.start <= Double(turn.samples.count) / Self.rate,
+               let model = try? models.model(for: language) {
+                let from = Int((end * Self.rate).rounded(.up))
+                let to = Int((word.start * Self.rate).rounded(.down))
+                result += model.words(inGap: turn.samples[from..<to], startingAt: end)
+            }
+            result.append(word)
+            previousEnd = word.end
+        }
+        return result
     }
 
     private func finishTurn() throws {
@@ -752,6 +903,38 @@ private final class StreamingSource {
     }
 
     private func emit(_ current: Turn, vietnamesePass: Gipformer.Request?, frameCount: Int) {
+        // Keep question and response in separate rows even when the next
+        // speaker takes over without a VAD-length pause. Preserve decoder context.
+        guard source == .desktop, !exact, !current.ungated, vietnamesePass == nil,
+              let language = current.line.language, current.samples.count >= 6 * 16_000 else {
+            appendSegment(current, vietnamesePass: vietnamesePass, frameCount: frameCount)
+            return
+        }
+        var first = current.timedWords.startIndex
+        var part = current
+        for index in current.timedWords.indices.dropLast() {
+            let word = current.timedWords[index]
+            guard let mark = word.text.last, "?？!！".contains(mark) else { continue }
+            let end = index + 1
+            let words = Array(current.timedWords[first..<end])
+            part.line.apply(ASREvent(type: "replace", words: words), language: language)
+            part.firstWord = words.first?.start
+            part.lastWord = word.end
+            appendSegment(part, vietnamesePass: nil, frameCount: frameCount)
+            part.line = makeLine(start: lastCommitEnd, end: current.line.end)
+            part.line.setLanguage(language, uncertain: current.line.languageIsUncertain)
+            first = end
+        }
+        if first > 0 {
+            let words = Array(current.timedWords[first...])
+            part.line.apply(ASREvent(type: "replace", words: words), language: language)
+            part.firstWord = words.first?.start
+        }
+        part.lastWord = current.lastWord
+        appendSegment(part, vietnamesePass: nil, frameCount: frameCount)
+    }
+
+    private func appendSegment(_ current: Turn, vietnamesePass: Gipformer.Request?, frameCount: Int) {
         let tiny = current.line.committed.joined().trimmingCharacters(in: .whitespacesAndNewlines)
         // Keep the existing evidence requirement for sub-second energy-only
         // candidates. A VAD-confirmed utterance can survive an empty TinyASR pass.
@@ -762,7 +945,14 @@ private final class StreamingSource {
         guard !text.isEmpty, first.isFinite, last.isFinite else { return }
         let base = current.line.end - Double(current.samples.count) / Self.rate
         let start = min(current.line.end, max(lastCommitEnd, base + first))
-        let end = min(current.line.end, max(start, base + last))
+        // A desktop player can switch to digital silence abruptly. Decoder
+        // timestamps for the last token can extend into that silent tail.
+        var speechEnd = current.line.end
+        if source == .desktop, current.samples.prefix(frameCount).last == 0,
+           let lastSignal = current.samples.prefix(frameCount).lastIndex(where: { $0 != 0 }) {
+            speechEnd = min(speechEnd, base + Double(lastSignal + 1) / Self.rate)
+        }
+        let end = max(start, min(speechEnd, base + last))
         lastCommitEnd = end
         let corroborated = current.line.languageIsUncertain && transcriptConfirms(current, text: text, first: first, last: last)
         result.segments.append(Segment(id: current.line.id, source: source, start: start, end: end,
@@ -866,10 +1056,11 @@ final class TranscriptRunner: @unchecked Sendable {
         let discontinuity = lane.hasDroppedAudio
         lane.hasDroppedAudio = false
         let id = UUID()
-        lane.queuedStarts[id] = max(0, chunk.pts - origin - Double(StreamingSource.preRoll) / 16_000)
+        lane.queuedStarts[id] = max(0, chunk.pts - origin - Double(lane.stream.vadWindow) / 16_000)
         lane.queue.async {
             self.run(lane, source: source, generation: generation, queuedID: id) {
                 try lane.stream.push(chunk, discontinuity: discontinuity)
+                lane.stream.updateVietnamesePreview()
             }
         }
     }

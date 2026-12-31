@@ -14,8 +14,9 @@ final class Gipformer: @unchecked Sendable {
             done.leave()
         }
 
-        // Only called from the source's ordered ASR lane. Late answers are
-        // discarded, so a translation or an edited line can never be replaced.
+        // Live captions poll without blocking the audio lane.
+        var isReady: Bool { done.wait(timeout: .now()) == .success }
+
         func result() -> String? {
             guard done.wait(timeout: .now() + .milliseconds(900)) == .success,
                   let text, !text.isEmpty else { return nil }

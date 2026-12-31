@@ -177,9 +177,38 @@ final class MeetingModel: ObservableObject {
     let modelDirectory: URL?
     @Published var showingSpeechModels = false
     @Published private(set) var enabledSpeech: [MeetingLanguage] = []
+    enum VietnameseASR: String, CaseIterable {
+        case automatic = "Auto"
+        case tiny = "TinyASR"
+        case gipformer = "Gipformer"
+    }
+
+    @Published private(set) var vietnameseASR: VietnameseASR = .automatic
+    @Published private(set) var gipformerInstalled = false
+
+    var automaticVietnameseASR: VietnameseASR { gipformerInstalled ? .gipformer : .tiny }
+
+    var preferredVietnameseASR: VietnameseASR {
+        vietnameseASR == .automatic ? automaticVietnameseASR : vietnameseASR
+    }
+
+    func selectVietnameseASR(_ choice: VietnameseASR) {
+        guard phase == .idle, !isBusy, activeMeeting == nil,
+              choice != .gipformer || gipformerInstalled else { return }
+        vietnameseASR = choice
+        defaults.set(choice.rawValue, forKey: "asrModel.vi")
+    }
+
+    private func selectedGipformer() -> Gipformer? {
+        vietnameseASR == .tiny ? nil : Gipformer.bundled()
+    }
 
     func refreshSpeech() {
         guard let modelDirectory else { return }
+        gipformerInstalled = Gipformer.bundled() != nil
+        if vietnameseASR == .gipformer && !gipformerInstalled {
+            vietnameseASR = .automatic
+        }
         enabledSpeech = SpeechCatalog.shared.active(in: modelDirectory)
         for source in AudioSource.allCases {
             if let lang = sourceLanguage(source).fixedLanguage, !enabledSpeech.contains(lang) {
@@ -282,6 +311,7 @@ final class MeetingModel: ObservableObject {
         playback = MeetingPlayback(store: store, audio: playbackAudio)
         self.translator = translator
         self.defaults = defaults
+        vietnameseASR = defaults.string(forKey: "asrModel.vi").flatMap(VietnameseASR.init(rawValue:)) ?? .automatic
         language = defaults.string(forKey: "asrLanguage.desktop").flatMap(MeetingLanguageMode.init(rawValue:)) ?? .automatic
         microphoneLanguage = defaults.string(forKey: "asrLanguage.microphone").flatMap(MeetingLanguageMode.init(rawValue:)) ?? .automatic
         denoiseMicrophone = defaults.object(forKey: "denoiseMicrophone") as? Bool ?? true
@@ -396,7 +426,8 @@ final class MeetingModel: ObservableObject {
             try checkPreparation()
             let runner = TranscriptRunner(models: models, origin: 0,
                                           fixedDesktopLanguage: mode == .room ? nil : meeting.language.fixedLanguage,
-                                          fixedMicrophoneLanguage: microphoneLanguage.fixedLanguage)
+                                          fixedMicrophoneLanguage: microphoneLanguage.fixedLanguage,
+                                          gipformer: selectedGipformer())
             let audioInput = SessionAudioInput(denoise: denoiseMicrophone) { chunk in
                 archive?.receive(chunk)
                 runner.receive(chunk)
@@ -923,7 +954,8 @@ final class MeetingModel: ObservableObject {
         let fixed = meeting.language.fixedLanguage
         return (TranscriptRunner(models: models, origin: 0,
                                  fixedDesktopLanguage: meeting.mode == .room ? nil : fixed,
-                                 fixedMicrophoneLanguage: meeting.mode == .room ? fixed : nil), chunks)
+                                 fixedMicrophoneLanguage: meeting.mode == .room ? fixed : nil,
+                                 gipformer: selectedGipformer()), chunks)
     }
 
     private func saveArchiveEdit(meetingID id: UUID, replacement: [Segment], removing: Set<UUID>,
@@ -1364,6 +1396,7 @@ extension MeetingModel {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let meetingID = activeMeeting, !isBusy, !isTranslatingDraft,
               !text.isEmpty, explicitTarget != .vietnamese else { return nil }
+        if let explicitTarget { setReplyOverride(explicitTarget) }
         draft.needsTarget = false
         draft.error = nil
         guard translationEnabled else {
@@ -1377,7 +1410,7 @@ extension MeetingModel {
             draft.error = error.localizedDescription
             return nil
         }
-        guard let target = explicitTarget ?? draftReplyTarget else {
+        guard let target = draftReplyTarget else {
             draft.needsTarget = true
             return nil
         }

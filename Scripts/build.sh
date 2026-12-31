@@ -42,6 +42,6 @@ arch="$(uname -m)"
 xcrun swiftc -j "${SWIFT_JOBS:-4}" -O -I Sources/CWebTranslation -target "${arch}-apple-macosx15.0" -I "$tiny/module" Sources/*.swift \
     "$tiny/upstream/target/release/libtinyasr.a" -lsqlite3 \
     -o "$app/Contents/MacOS/MeetingTrans"
-codesign --force --sign - "$app"
+codesign --force --sign "${MEETING_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
 printf '%s\n' "$PWD/$app"

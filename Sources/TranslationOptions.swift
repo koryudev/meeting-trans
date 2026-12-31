@@ -278,6 +278,7 @@ struct CaptionPicker: View {
                     SourceLanguagePicker(model: model, source: .desktop)
                 }
                 SourceLanguagePicker(model: model, source: .microphone)
+                VietnameseASRPicker(model: model)
                 if model.activeMeeting == nil {
                     Button {
                         expanded = false

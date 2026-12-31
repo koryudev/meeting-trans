@@ -1,32 +1,31 @@
 # Meeting Trans
 
-[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [Tải Windows x64](https://github.com/koryudev/meeting-trans/releases/download/v0.4.1/Meeting-Trans-0.4.1-Windows-x64.zip) · [Hướng dẫn Windows](Windows/README.md) · [English](README.md)
+Chép lời cuộc họp trực tiếp với 34 ngôn ngữ trên macOS và Windows. Tải các ngôn ngữ bạn cần để chép lời ngoại tuyến.
 
-Clip minh họa một cuộc họp bằng giọng tổng hợp. Chữ và bản dịch được ghi lại từ ứng dụng.
+## Tải bản cài đặt v0.4.2
 
-Bản v0.4.1 cho phép tự tải từng tiếng trong 34 ngôn ngữ trên macOS và Windows.
+| Máy của bạn | Tải trực tiếp | Cách cài |
+| --- | --- | --- |
+| Mac dùng chip Apple Silicon, macOS 15 trở lên | **[Tải DMG · 30 MiB](https://github.com/koryudev/meeting-trans/releases/download/v0.4.2/Meeting-Trans-0.4.2-macOS-arm64.dmg)** | Mở DMG, kéo **Meeting Trans** vào **Applications** rồi mở ứng dụng từ đó. |
+| Windows 10 hoặc 11, Intel/AMD 64-bit | **[Tải ZIP · 91 MiB](https://github.com/koryudev/meeting-trans/releases/download/v0.4.2/Meeting-Trans-0.4.2-Windows-x64.zip)** | Giải nén toàn bộ vào thư mục mới rồi mở `MeetingTrans.exe`. Giữ các tệp đi kèm trong cùng thư mục. |
 
-Meeting Trans là ứng dụng macOS chép lời từ ứng dụng, âm thanh hệ thống hoặc micro. TinyASR và TinyLID xử lý giọng nói trên máy. Khi có sẵn HY-MT1.5-1.8B, app mặc định dịch trên máy. Bạn có thể đổi sang Google Translate Free hoặc chọn **Tắt dịch** để chỉ chép lời.
+**Lần đầu sử dụng**, mở **Tải ngôn ngữ** và tải từng tiếng cần chép lời trước khi bấm **Bắt đầu**. Gói cài chưa bao gồm mô hình giọng nói. Nếu muốn dịch ngoại tuyến, tải thêm **HY-MT** (1,13 GB).
 
-Giao diện chính dùng bố cục A xếp dọc, với lịch sử ở thanh bên và bản dịch nổi bật dưới nguyên văn. Cửa sổ nổi có hai kiểu, thanh phụ đề và khung hội thoại. Xem [mockup cửa sổ chính](docs/mockups/meeting-layout.html), [mockup cửa sổ nổi](docs/mockups/floating-window.html) và [đặc tả thiết kế](docs/superpowers/specs/2026-12-31-meeting-trans-design.md).
+**Khi cập nhật**, dừng và lưu cuộc họp, thoát hẳn ứng dụng rồi cài bản mới và mở lại. Trên Mac, chọn **Thay thế** nếu được hỏi. Nếu nâng cấp từ v0.4.0, trên Mac bạn cần tải lại các ngôn ngữ một lần. Windows dùng lại các gói TinyASR đã cài.
 
-## Cài đặt và mở ứng dụng
+Bản Mac được ký ad-hoc và chưa được Apple công chứng. Bản Windows chưa ký số, có sẵn .NET và dùng giao diện tiếng Việt.
 
-[Tải bản Mac](https://github.com/koryudev/meeting-trans/releases/latest) cho Apple Silicon chạy macOS 15 trở lên. Mở DMG và kéo Meeting Trans vào Applications. Bản này ký ad-hoc, chưa được Apple công chứng.
+[Thông tin phát hành](https://github.com/koryudev/meeting-trans/releases/tag/v0.4.2) · [Hướng dẫn Windows](Windows/README.md) · [Xem demo 14 giây](docs/demo.mp4) · [English](README.md)
+
+Video minh họa dùng giọng tổng hợp. Chữ và bản dịch được ghi lại từ ứng dụng.
+
+## Bắt đầu trên Mac
+
+Meeting Trans chép lời từ ứng dụng, âm thanh hệ thống hoặc micro. TinyASR và TinyLID xử lý giọng nói trên máy. Khi có sẵn HY-MT1.5-1.8B, app mặc định dịch trên máy. Bạn có thể đổi sang Google Translate Free hoặc chọn **Tắt dịch** để chỉ chép lời.
 
 Mở **Cuộc họp mới → Tải ngôn ngữ**. Tìm theo tên hoặc mã rồi bấm **Tải** cạnh từng tiếng bạn cần. Dung lượng đã tính các tệp dùng chung còn thiếu. Ví dụ, tải tiếng Việt lần đầu cần khoảng 42,6 MB. Khi một tiếng dùng chung gói đã có, bấm **Bật** để dùng ngay. Bấm **Đang bật** để tắt một tiếng và giữ tệp trên máy. Chọn **Xong** để quay lại cuộc họp.
 
 **Auto** chỉ xét những tiếng bạn đã bật. Khi chỉ có một tiếng, app dùng thẳng tiếng đó. Mở app, bấm ghi và chọn ngôn ngữ đích đều không tự tải model. Để dịch ngoại tuyến, mở bộ chọn dịch, rê chuột lên biểu tượng tải để xem thông tin rồi bấm **Tải HY-MT**. App tải một lần 1,13 GB từ Tencent qua Hugging Face. Xem [điều khoản mô hình](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) trước khi tải. Dự án độc lập, không liên kết với Tencent.
-
-### Tự dựng trên Mac
- Nếu đã có bản dựng, mở `build/Meeting Trans.app` từ Finder. Để tự dựng, cài Xcode Command Line Tools rồi chạy các lệnh sau trong thư mục gốc của repo.
-
-```sh
-./Scripts/build.sh
-open "build/Meeting Trans.app"
-```
-
-Lần dựng đầu cần Python 3, Cargo và mạng để tải mã nguồn và thư viện. Bản mặc định tách model nhận giọng và dịch khỏi ứng dụng. Sau khi tải trong app, chép lời, dịch bằng HY-MT và phát lại hoạt động ngoại tuyến. Dịch qua Google cần mạng.
 
 Bật tiếng Việt để thấy tùy chọn tải [model BKAI Gipformer INT8](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs) trên macOS và Windows. Model và [bộ nhận dạng Rust](https://github.com/bkai-research/bkai-gipformer-rs) dùng giấy phép CC BY-NC 4.0, chỉ dành cho nghiên cứu và mục đích phi thương mại. Model dựa trên GipFormer 1.5 của G-Group AI Lab. Xem thông tin tác giả trong `Contents/Resources/Gipformer/NOTICE`. Để dựng bản không kèm Gipformer, đặt `MEETING_GIPFORMER=0` và chọn đường dẫn `MEETING_APP_PATH` mới.
 
@@ -47,7 +46,7 @@ Bật tiếng Việt để thấy tùy chọn tải [model BKAI Gipformer INT8](
 
 ### Theo dõi lời thoại
 
-- **Tiếng Việt.** Khi chọn **VI** hoặc khi Auto nhận ra tiếng Việt, TinyASR hiện chữ trực tiếp và Gipformer xử lý cùng đoạn âm thanh trên máy nếu bạn đã tải thêm gói này. App chốt một dòng cho mỗi lượt nói của từng nguồn, ưu tiên kết quả Gipformer. Model này trả về chữ thường, không có dấu câu. Nếu model chậm, gặp lỗi hoặc không nhận được chữ, app giữ kết quả TinyASR.
+- **Tiếng Việt.** Trước khi bắt đầu họp trên macOS, mở **Tải ngôn ngữ → Nhận dạng tiếng Việt** hoặc menu ngôn ngữ. Chọn **Auto** để ưu tiên Gipformer khi đã tải, **TinyASR** để chỉ dùng TinyASR hoặc **Gipformer** để dùng gói này khi nhận dạng tiếng Việt. App ghi nhớ lựa chọn cho cả micro và âm thanh hệ thống. Gipformer cập nhật phụ đề khoảng 0,5 giây một lần. TinyASR có thể hiện chữ trong lúc chờ Gipformer khởi động. App chốt một dòng cho mỗi lượt nói của từng nguồn, ưu tiên kết quả Gipformer. Model này trả về chữ thường, không có dấu câu. Nếu model chậm, gặp lỗi hoặc không nhận được chữ, app giữ kết quả TinyASR.
 - **Bật/tắt từng nguồn khi đang họp.** Bấm vào thanh mức âm **Micro**, **Ứng dụng** hoặc **Hệ thống** để ngừng thu và chép lời từ nguồn đó. Bấm lại để bật. Trên cửa sổ nổi, mở menu **…**. Thao tác này chỉ áp dụng trong Meeting Trans. Nếu muốn người khác không nghe thấy bạn, hãy tắt mic trong ứng dụng gọi. Khi tắt cả hai nguồn, đồng hồ vẫn chạy. Lựa chọn được giữ qua **Tạm dừng** và **Tiếp tục**, rồi đặt lại khi kết thúc phiên.
 - **Lọc mic** mặc định bật. App giảm tiếng ù và tiếng nền đều của micro trước khi lưu AAC và chép lời. Nút cạnh đồng hồ mức âm cho phép bật hoặc tắt ngay trong phiên. Menu bộ dịch và menu dấu ba chấm trên cửa sổ nổi cũng có **Khử nhiễu mic**. Tiếng ứng dụng, lượt thử mức âm và các bản ghi cũ không qua bộ lọc.
 - Giao diện mặc định là **English**. Dùng menu hình quả địa cầu ở thanh bên để chuyển sang **Tiếng Việt**.
@@ -69,9 +68,11 @@ Menu dịch ghi nhớ lựa chọn cho lần mở sau.
 - **Google Translate Free** dùng giao diện web không chính thức qua thư viện libcurl của macOS, không yêu cầu API key hoặc cài thêm Python. Google có thể thay đổi giao diện hoặc giới hạn tần suất. Nếu gặp HTTP 429, hãy chờ rồi bấm **Thử dịch lại** cho phần chưa dịch.
 - **Tắt dịch** ngừng gửi văn bản mới. Chép lời, lưu và nghe lại vẫn hoạt động trên máy.
 - **Ngôn ngữ nguồn** cho phép chọn riêng **Ứng dụng** (hoặc **Hệ thống**) và **Micro**. Mặc định mỗi nguồn là **Auto**. App nhớ lựa chọn của từng nguồn khi mở lại. Chọn **VI** ở hàng **Micro** để luôn nhận giọng mic bằng tiếng Việt. Khi chuyển từ Auto sang VI giữa câu, app nhận lại phần đang nói bằng tiếng Việt và giữ nguyên các câu đã chốt. **Dịch sang** chỉ chọn ngôn ngữ hiển thị. Ví dụ **Micro · VI → EN** nghĩa là mic thu tiếng Việt và app dịch sang tiếng Anh. Khi họp trực tiếp chỉ có lựa chọn Micro. Cửa sổ nổi dùng chung các lựa chọn này.
-- Khi chọn **Tự động theo lượt trả lời**, lời nói bằng các ngôn ngữ khác được dịch sang Việt. Với lời Việt, **Dịch lời tôi sang → Tự động** dùng lượt nói khác tiếng Việt đã chốt, đủ tin cậy và gần nhất trước lượt Việt. Khi họp online, ngữ cảnh lấy từ tiếng ứng dụng. Khi họp trực tiếp, ngữ cảnh lấy từ micro. Nếu nói tiếng Việt trước, chọn ngôn ngữ đích khi app hỏi. Lựa chọn tạm dùng đến khi có ngữ cảnh đối phương. Bạn cũng có thể khóa ngôn ngữ đích từ menu cho các lượt Việt tiếp theo.
+- Khi chọn **Tự động theo lượt trả lời**, lời nói bằng các ngôn ngữ khác được dịch sang Việt. Với lời Việt, chế độ **Tự động** trong **Soạn câu trả lời** dùng lượt nói khác tiếng Việt đã chốt, đủ tin cậy và gần nhất trước lượt Việt. Khi họp online, ngữ cảnh lấy từ tiếng ứng dụng. Khi họp trực tiếp, ngữ cảnh lấy từ micro. Nếu nói tiếng Việt trước, chọn ngôn ngữ đích khi app hỏi. Lựa chọn tạm dùng đến khi có ngữ cảnh đối phương. Bạn cũng có thể khóa ngôn ngữ đích trong **Soạn câu trả lời** cho các lượt Việt tiếp theo.
 - **Nói nháp qua micro.** Khi họp online, tắt mic trong Teams, kiểm tra mức micro trong Meeting Trans rồi nói tiếng Việt. Meeting Trans vẫn thu từ thiết bị và lưu lời nháp nói như một lượt thoại. Khi sẵn sàng trả lời, bật lại mic trong Teams.
-- **Gõ câu nháp.** Trong phiên đang ghi hoặc đã tạm dừng, mở **Soạn câu trả lời**, gõ tiếng Việt và nhấn **Enter** hoặc bấm biểu tượng dịch bên phải ô soạn. **Shift+Enter** xuống dòng, **Esc** thu gọn và Enter xác nhận chữ trước nếu bộ gõ đang ghép chữ. App dùng đích bạn đã khóa hoặc lượt đối phương đã chốt gần nhất. Nếu chưa có đích, app hỏi ngôn ngữ đích trước khi dịch. Bản nháp dùng chung giữa cửa sổ chính và cả hai kiểu cửa sổ nổi. Dùng **Sao chép** để tự dán bản dịch. Để bỏ nháp và kết quả, nhấp chuột phải trong ô soạn và chọn **Xóa nháp và bản dịch**.
+- **Gõ câu nháp.** Trong phiên đang ghi hoặc đã tạm dừng, mở **Soạn câu trả lời**, gõ tiếng Việt và nhấn **Enter** hoặc bấm biểu tượng dịch trong ô soạn. **Shift+Enter** xuống dòng, **Esc** thu gọn và Enter xác nhận chữ trước nếu bộ gõ đang ghép chữ. App dùng đích bạn đã khóa hoặc lượt đối phương đã chốt gần nhất. Nếu chưa có đích, app hỏi trước khi dịch. Bản nháp dùng chung giữa cửa sổ chính và cả hai kiểu cửa sổ nổi. Dùng **Sao chép** để tự dán bản dịch. Để bỏ nháp và kết quả, nhấp chuột phải trong ô soạn và chọn **Xóa nháp và bản dịch**.
+
+Chọn ngôn ngữ ở góc dưới bên trái để dùng cho cả câu gõ và câu nói đến hết cuộc họp. Bạn có thể đổi hoặc chọn **Tự động** bất cứ lúc nào.
 
 ## Lịch sử, phát lại và dữ liệu
 
@@ -99,6 +100,23 @@ Dữ liệu mặc định nằm trong `~/Library/Application Support/Meeting Tra
 | Dịch báo mất mạng, lỗi cấu hình hoặc quá hạn mức | Kiểm tra kết nối và chờ nếu bị giới hạn. Sau khi khắc phục, bật Google rồi bấm **Thử dịch lại** cho lời thoại đã lưu, hoặc bấm **Dịch** lại trong ô soạn. Các câu đã chốt dùng đích đã lưu khi thử lại. |
 | Lịch sử mở được nhưng nút nghe lại bị khóa | Bấm **Dừng** nếu phiên hiện tại đang ghi hoặc đang tạm dừng. Phiên JSON cũ có thể chỉ có chữ. Với phiên có bản ghi, xem mục **Khoảng thiếu âm thanh** và thông báo tệp thiếu hoặc hỏng. |
 | App báo chưa lưu đầy đủ hoặc ổ đĩa đầy | Giải phóng dung lượng rồi bấm **Thử lưu lại** nếu nút xuất hiện. Chờ lưu xong trước khi thoát. Kiểm tra phiên trong lịch sử và xem cảnh báo về phần thiếu. |
+
+## Tự dựng trên Mac
+
+Cài Xcode Command Line Tools, Python 3 và Rust kèm Cargo rồi chạy các lệnh sau trong thư mục gốc của repo.
+
+```sh
+./Scripts/build.sh
+open "build/Meeting Trans.app"
+```
+
+Khi dựng nhiều lần trên cùng máy, đặt `MEETING_SIGN_IDENTITY` thành tên hoặc mã nhận diện của chứng chỉ ký mã Apple và dùng cùng đường dẫn app. Chữ ký ad hoc mặc định thay đổi khi tệp thực thi thay đổi, nên macOS có thể hỏi lại quyền thu âm.
+
+Lần dựng đầu cần Python 3, Cargo và mạng để tải mã nguồn và thư viện. Bản mặc định tách model nhận giọng và dịch khỏi ứng dụng. Sau khi tải trong app, chép lời, dịch bằng HY-MT và phát lại hoạt động ngoại tuyến. Dịch qua Google cần mạng.
+
+### Tài liệu thiết kế
+
+[Bản mẫu cửa sổ chính](docs/mockups/meeting-layout.html) · [Bản mẫu cửa sổ nổi](docs/mockups/floating-window.html) · [Đặc tả thiết kế](docs/superpowers/specs/2026-12-31-meeting-trans-design.md)
 
 ## Kiểm tra và giới hạn
 
