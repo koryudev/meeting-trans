@@ -21,7 +21,7 @@ final class HYTranslation {
         if let process, let socket, process.isRunning { return (process, socket) }
         guard let directory else { throw TranslationProblem.local }
         let runtime = directory.appendingPathComponent("runtime/llama-server")
-        let model = directory.appendingPathComponent("HY-MT1.5-1.8B-Q4_K_M.gguf")
+        let model = HYModel.location(in: directory)
         let files = FileManager.default
         guard files.isExecutableFile(atPath: runtime.path), files.isReadableFile(atPath: model.path)
         else { throw TranslationProblem.local }

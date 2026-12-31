@@ -6,7 +6,7 @@ import Foundation
 // No recording or cloud operation is requested.
 let files = FileManager.default
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let bundle = root.appendingPathComponent("build/Meeting Trans.app")
+let bundle = root.appendingPathComponent(ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app")
 let temporary = root.appendingPathComponent("build").appendingPathComponent("meeting-launch-\(UUID())")
 try files.createDirectory(at: temporary, withIntermediateDirectories: false,
                           attributes: [.posixPermissions: 0o700])
@@ -14,11 +14,14 @@ let process = Process()
 process.executableURL = bundle.appendingPathComponent("Contents/MacOS/MeetingTrans")
 process.arguments = ["--meeting-store", temporary.path, "--meeting-mode", "room"]
 try process.run()
-Thread.sleep(forTimeInterval: 3)
+RunLoop.current.run(until: Date().addingTimeInterval(4))
 let initialized = process.isRunning && files.fileExists(atPath: temporary.appendingPathComponent("history.sqlite").path)
 if process.isRunning {
-    NSRunningApplication(processIdentifier: process.processIdentifier)?.terminate()
-    for _ in 0..<100 where process.isRunning { Thread.sleep(forTimeInterval: 0.1) }
+    for attempt in 0..<150 where process.isRunning {
+        if attempt.isMultiple(of: 30), let app = NSRunningApplication(processIdentifier: process.processIdentifier),
+           app.isFinishedLaunching { _ = app.terminate() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
 }
 guard !process.isRunning else {
     print("FAIL app did not quit")

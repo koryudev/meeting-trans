@@ -48,10 +48,22 @@ final class SessionAudioInput: @unchecked Sendable {
     private var epoch: Epoch?
     private var lastSampleEnd = -Double.infinity
     private var acceptedSamples = false
+    private var denoise: Bool
+    private var microphone: MicrophoneFilter?
+
+    func setDenoising(_ enabled: Bool) {
+        lock.withLock {
+            denoise = enabled
+            microphone = nil
+        }
+    }
+
+    func resetMicrophone() { lock.withLock { microphone = nil } }
 
     var receivedAudio: Bool { lock.withLock { acceptedSamples } }
 
-    init(deliver: @escaping @Sendable (PCMChunk) -> Void) {
+    init(denoise: Bool = true, deliver: @escaping @Sendable (PCMChunk) -> Void) {
+        self.denoise = denoise
         self.deliver = deliver
     }
 
@@ -68,7 +80,7 @@ final class SessionAudioInput: @unchecked Sendable {
         }
     }
 
-    func close() { lock.withLock { epoch = nil } }
+    func close() { lock.withLock { epoch = nil; microphone = nil } }
 
     func receive(_ chunk: PCMChunk, epochID: UUID) {
         lock.withLock {
@@ -84,9 +96,15 @@ final class SessionAudioInput: @unchecked Sendable {
                 guard frames > 0 else { return }
                 last = first + Int(min(frames, Double(last - first)))
             }
-            let samples = first == 0 && last == chunk.samples.count
+            var samples = first == 0 && last == chunk.samples.count
                 ? chunk.samples : Array(chunk.samples[first..<last])
             lastSampleEnd = max(lastSampleEnd, pts + Double(samples.count) / chunk.rate)
+            if denoise && chunk.source == .microphone {
+                if microphone?.continues(rate: chunk.rate, at: pts) != true {
+                    microphone = MicrophoneFilter(rate: chunk.rate)
+                }
+                if let microphone { samples = microphone.process(samples, at: pts) }
+            }
             acceptedSamples = true
             deliver(PCMChunk(source: chunk.source, rate: chunk.rate, pts: epoch.clock.seconds(at: pts),
                              samples: samples))

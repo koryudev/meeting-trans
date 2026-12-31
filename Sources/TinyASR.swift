@@ -348,7 +348,7 @@ private final class StreamingSource {
 
     private let source: AudioSource
     private let models: TranscriptModels
-    private let fixed: MeetingLanguage?
+    fileprivate var fixed: MeetingLanguage?
     private let origin: Double
     private let exact: Bool
     private var inputRate: Double?
@@ -801,6 +801,19 @@ final class TranscriptRunner: @unchecked Sendable {
             }
             resultLock.unlock()
             finishGroup.notify(queue: .global()) { continuation.resume() }
+        }
+    }
+
+    func selectLanguage(_ language: MeetingLanguage?, on source: AudioSource) {
+        resultLock.lock()
+        defer { resultLock.unlock() }
+        guard !closing, let lane = lanes[source] else { return }
+        let generation = lane.generation
+        lane.queue.async {
+            self.run(lane, source: source, generation: generation) {
+                defer { lane.stream.fixed = language }
+                try lane.stream.finish()
+            }
         }
     }
 

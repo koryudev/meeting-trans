@@ -77,22 +77,25 @@ final class MeetingDatabase {
         sqlite3_busy_timeout(connection, 5_000)
         try execute("PRAGMA foreign_keys = ON")
         let version = try query("PRAGMA user_version") { $0.int(0) }.first ?? 0
-        guard version <= 3 else { throw MeetingStorageError.unsupportedSchema(version) }
+        guard version <= 4 else { throw MeetingStorageError.unsupportedSchema(version) }
         guard try query("PRAGMA journal_mode = WAL", map: { $0.string(0) }).first == "wal" else {
             throw MeetingStorageError.sqlite("Không bật được SQLite WAL.")
         }
-        if version < 3 {
+        if version < 4 {
             try transaction {
                 // Recheck under the write lock in case another process migrated it.
                 let current = try query("PRAGMA user_version") { $0.int(0) }.first ?? 0
-                guard current <= 3 else { throw MeetingStorageError.unsupportedSchema(current) }
+                guard current <= 4 else { throw MeetingStorageError.unsupportedSchema(current) }
                 if current == 0 { try script(Self.schema) }
                 if current < 2 {
                     try execute("ALTER TABLE segments ADD COLUMN language_confidence REAL")
                 }
                 if current < 3 {
                     try execute("ALTER TABLE segments ADD COLUMN language_corroborated INTEGER NOT NULL DEFAULT 0")
-                    try execute("PRAGMA user_version = 3")
+                }
+                if current < 4 {
+                    try execute("ALTER TABLE segments ADD COLUMN display_languages TEXT")
+                    try execute("PRAGMA user_version = 4")
                 }
             }
         }

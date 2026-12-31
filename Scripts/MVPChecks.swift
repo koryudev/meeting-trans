@@ -23,6 +23,8 @@ struct MVPChecks {
             let text = String(body.dropFirst(2)).removingPercentEncoding
             guard (text == "A+B & C" && pair.contains("sl=en&tl=vi")) ||
                   (text == "Tiếng Việt" && pair.contains("sl=vi&tl=ja")) ||
+                  (text == "テスト" && (pair.contains("sl=ja&tl=en") || pair.contains("sl=ja&tl=vi"))) ||
+                  (text == "Hẹn gặp" && pair.contains("sl=vi&tl=en")) ||
                   text == "Can we start the meeting?" else { throw Failure("Unexpected free input") }
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (Data(#"[[["Xin ","Hello"],["chào!","there"]],null,"en"]"#.utf8), response)
@@ -39,6 +41,23 @@ struct MVPChecks {
         model.draft.text = "Tiếng Việt"
         await model.translateDraft(target: .japanese)?.value
         try check(model.draft.result == sample, "Free typed draft")
+        model.selectOutputs([.english, .vietnamese])
+        model.ingest(TranscriptBatch(segments: [
+            Segment(source: .microphone, start: 1, end: 2, text: "テスト", language: .japanese),
+            Segment(source: .microphone, start: 2, end: 3, text: "Hẹn gặp", language: .vietnamese)
+        ]), meetingID: meeting.id)
+        try await waitFor(.translated, in: model, segmentIndex: 1)
+        try await waitFor(.translated, in: model, segmentIndex: 2)
+        model.selectOutputs([.vietnamese])
+        model.ingest(TranscriptBatch(segments: [
+            Segment(source: .microphone, start: 3, end: 4, text: "A+B & C", language: .english),
+            Segment(source: .microphone, start: 4, end: 5, text: "Nguyên văn", language: .vietnamese)
+        ]), meetingID: meeting.id)
+        try await waitFor(.translated, in: model, segmentIndex: 3)
+        let rows = model.showing!.segments
+        try check(rows[1].translation == "EN  Xin chào!\nVI  Xin chào!" && !rows[1].showSource &&
+                  rows[2].showSource && rows[2].targetLanguage == .english && !rows[3].showSource &&
+                  rows[4].showSource && !model.canRetryTranslation(rows[4], in: meeting), "Selectable output languages")
         model.selectProvider(.cloud)
         do {
             _ = try await model.translateSample()
@@ -47,7 +66,9 @@ struct MVPChecks {
         model.selectProvider(.off)
         try check(!model.translationEnabled && model.translateDraft(target: .japanese) == nil, "Off stops drafts")
         try await model.close(meeting.id)
-        print("PASS Free POST, escaping, speech, draft, multi-part responses, Cloud isolation and off")
+        let reopened = try store.load().meetings.first!.segments
+        try check(reopened[1].outputs == [.english, .vietnamese] && reopened[3].outputs == [.vietnamese], "Persist display choices")
+        print("PASS multilingual display, Free POST, escaping, speech, draft, multi-part responses, Cloud isolation and off")
     }
 
     @MainActor
@@ -82,7 +103,10 @@ struct MVPChecks {
             try await PlaybackChecks.run(store: store)
         case "playback-fixture":
             _ = try PlaybackChecks.fixtures(store: store)
+        case "mac-live":
+            try await macLiveCheck(store)
         case "engine":
+            try await microphoneFilterCheck()
             try captureCheck()
             try captureGapCheck()
             try desktopReopenCheck()
@@ -554,6 +578,106 @@ struct MVPChecks {
         try check(written.last == SourceGap(source: desktop, startMS: 42_000, endMS: 43_000, reason: .tapUnavailable),
                   "A tap failure after observed idle starts at detection")
         print("PASS gap tracker excludes healthy idle and closes rapid recovery before a second loss or stop")
+    }
+
+    @MainActor
+    private static func microphoneFilterCheck() async throws {
+        let archive = TestArchive()
+        let input = SessionAudioInput(denoise: true) { archive.receive($0) }
+        let epoch = UUID()
+        input.open(id: epoch, at: 0, clock: SessionClock(origin: 0))
+        for rate in [16_000.0, 44_100.0, 48_000.0] {
+            let noise = (0..<Int(rate * 2)).map { Float(0.03 * sin(2 * Double.pi * 60 * Double($0) / rate)) }
+            input.setDenoising(true)
+            for source in [AudioSource.desktop, .microphone] {
+                input.receive(PCMChunk(source: source, rate: rate, pts: 0, samples: noise), epochID: epoch)
+            }
+            let filtered = archive.chunks.last!
+            let reference = archive.chunks.dropLast().last!
+            try check(reference.samples == noise && filtered.samples.count == noise.count &&
+                      filtered.pts == reference.pts && filtered.rate == rate, "Desktop unchanged and mic timeline intact")
+            func power(_ samples: [Float]) -> Double {
+                samples.suffix(Int(rate)).reduce(0.0) { $0 + Double($1 * $1) }
+            }
+            let delta = 10 * log10(power(filtered.samples) / power(noise))
+            try check(delta.isFinite && delta < -5, "Reduce 60 Hz microphone hum")
+            input.setDenoising(false)
+            input.receive(PCMChunk(source: .microphone, rate: rate, pts: 2, samples: noise), epochID: epoch)
+            try check(archive.chunks.last?.samples == noise, "Disabled mic is sample-identical")
+            print("PASS mic only, bypass, timing, \(Int(rate)) Hz, hum \(delta) dB")
+        }
+    }
+
+    @MainActor
+    private static func macLiveCheck(_ store: MeetingStore) async throws {
+        _ = NSApplication.shared
+        try await microphoneFilterCheck()
+        let resources = Bundle.main.resourceURL!.appendingPathComponent("TinyASR")
+        let model = MeetingModel(store: store, arguments: ["--meeting-mode", "room"],
+                                 initialProvider: .hyMT, modelDirectory: resources)
+        model.selectOutputs([.english, .vietnamese])
+        let meeting = Meeting(startedAt: Date(), language: .automatic, mode: .room)
+        try await model.begin(meeting)
+        let main = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        main.alphaValue = 0
+        let testName = "MacLive-\(UUID())"
+        let settings = UserDefaults(suiteName: testName)!
+        defer { settings.removePersistentDomain(forName: testName) }
+        let controller = FloatingPanelController(defaults: settings)
+        controller.attachMainWindow(main)
+        controller.configure(model: model, capture: CaptureModel(arguments: []),
+                             controls: FloatingSessionControls(stop: {}), reopenMain: {})
+        let panel = controller.panel!
+        panel.alphaValue = 0
+        main.orderFrontRegardless()
+        for style in [FloatingStyle.subtitle, .conversation] {
+            controller.selectStyle(style)
+            controller.show()
+            try check(!main.isVisible && panel.isVisible, "Opening panel hides main")
+            controller.hide()
+            try check(main.isVisible && !panel.isVisible && model.activeMeeting == meeting.id, "Restore main and session")
+        }
+        main.orderOut(nil)
+        print("PASS AppKit show/hide, both styles, same session")
+        let runner = TranscriptRunner(models: try TranscriptModels(mode: .automatic, directory: resources), origin: 0)
+        let input = SessionAudioInput(denoise: true) { runner.receive($0) }
+        let epoch = UUID()
+        input.open(id: epoch, at: 0, clock: SessionClock(origin: 0))
+        var pts = 0.0
+        defer { HYTranslation.shared.stop() }
+        for language in [MeetingLanguage.english, .vietnamese, .japanese, .english] {
+            if pts > 0 && language == .english {
+                model.selectOutputs([.vietnamese])
+                runner.selectLanguage(.english, on: .microphone)
+            }
+            try feedFixture(language, frameCapacity: 1024) { samples, rate in
+                var noisy = samples
+                for i in noisy.indices {
+                    let t = pts + Double(i) / rate
+                    noisy[i] += Float(0.012 * sin(2 * Double.pi * 60 * t))
+                }
+                input.receive(PCMChunk(source: .microphone, rate: rate, pts: pts, samples: noisy), epochID: epoch)
+                pts += Double(samples.count) / rate
+            }
+            await runner.flush()
+            let batch = runner.drain()
+            try check(!batch.segments.isEmpty && batch.segments.allSatisfy { $0.language == language }, "Filtered ASR \(language)")
+            model.ingest(batch, meetingID: meeting.id)
+            for _ in 0..<1200 {
+                if model.showing!.segments.allSatisfy({ $0.translation != nil }) { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let row = model.showing!.segments.last!
+            print("MAC", row.text, "=>", row.translation ?? row.translationError ?? "nil")
+            try check(row.translation != nil && row.showSource == model.outputs.contains(language), "Local captions")
+            if language == .japanese {
+                try check(row.translation!.contains("EN  ") && row.translation!.contains("VI  "), "Both local translations")
+            }
+        }
+        await runner.finish()
+        try await model.close(meeting.id)
+        print("PASS Mac live ASR, HY-MT and one/two language captions")
     }
 
     private static func stereoSpeechCheck() async throws {
@@ -1223,6 +1347,7 @@ struct MVPChecks {
         try JSONEncoder().encode(legacy).write(to: folder.appendingPathComponent("fixture.json"))
         let store = MeetingStore(folder: folder)
         let db = try MeetingDatabase(url: store.databaseURL)
+        try db.execute("ALTER TABLE segments DROP COLUMN display_languages")
         try db.execute("ALTER TABLE segments DROP COLUMN language_corroborated")
         try db.execute("ALTER TABLE segments DROP COLUMN language_confidence")
         try db.execute("PRAGMA user_version = 1")
@@ -2572,7 +2697,7 @@ struct MVPChecks {
                       "Legacy import preserves IDs and infers languages")
         }
         try check(FileManager.default.fileExists(atPath: original.path), "Original JSON retained")
-        try check(try db.query("PRAGMA user_version") { $0.int(0) } == [3], "Schema version")
+        try check(try db.query("PRAGMA user_version") { $0.int(0) } == [4], "Schema version")
         try check(try db.query("PRAGMA journal_mode") { $0.string(0) } == ["wal"], "WAL enabled")
         try check(try db.query("PRAGMA foreign_keys") { $0.int(0) } == [1], "Foreign keys enabled")
 

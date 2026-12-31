@@ -194,10 +194,15 @@ final class FloatingPanelController: NSObject, ObservableObject, NSWindowDelegat
             applyFrame(restoredFrame(for: style))
             panel.orderFrontRegardless()
         }
+        if panel.isVisible { mainWindow?.orderOut(nil) }
     }
 
     func showMain() {
         closeComposer(restoreFocus: false)
+        if let panel, panel.isVisible {
+            saveFrame()
+            panel.orderOut(nil)
+        }
         if let mainWindow {
             if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
             NSApp.activate()
@@ -233,7 +238,7 @@ final class FloatingPanelController: NSObject, ObservableObject, NSWindowDelegat
 
     func hide(restoreFocus: Bool = true) {
         guard let panel else { return }
-        let shouldOpenMain = sessionPending() && !mainIsVisible
+        let shouldOpenMain = !quitPending && !mainIsVisible && (sessionPending() || panel.isVisible)
         closeComposer(restoreFocus: restoreFocus && !shouldOpenMain)
         saveFrame()
         panel.orderOut(nil)
@@ -459,16 +464,17 @@ private struct FloatingContents: View {
     }
 
     private func header(meeting: Meeting?, turn: TranscriptTurn?) -> some View {
-        let pair = meeting.flatMap { turn?.pair(in: $0) }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
-                identity(pair: pair)
+                identity(pair: nil)
+                CaptionLanguages(model: model)
                 Spacer(minLength: 0)
                 button(state.showsOriginal ? "Ẩn gốc" : "Hiện gốc") { state.showsOriginal.toggle() }
                 tools(meeting: meeting, turn: turn)
             }
             HStack(spacing: 5) {
-                identity(pair: pair, compact: true)
+                identity(pair: nil, compact: true)
+                CaptionLanguages(model: model)
                 Spacer(minLength: 0)
                 icon(state.showsOriginal ? "eye.slash" : "eye",
                      label: state.showsOriginal ? "Ẩn nguyên văn" : "Hiện nguyên văn") {
@@ -639,7 +645,7 @@ private struct FloatingContents: View {
                     }
                 }
             }
-            if state.showsOriginal {
+            if translation == nil || (state.showsOriginal && segment.showSource) {
                 Text(segment.text).font(.system(size: fontSize * 0.77)).foregroundStyle(original)
             }
             if let translation {

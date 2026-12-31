@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app="${MEETING_APP_PATH:-build/Meeting Trans.app}"
+tmp="$(mktemp -d "$PWD/build/mac-live.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+for name in TinyASR HYMT; do
+    ln -s "$(cd "$app/Contents/Resources/$name" && pwd)" "$tmp/$name"
+done
+inputs=()
+for src in Sources/*.swift; do
+    if [[ "$src" != Sources/MeetingTrans.swift ]]; then inputs+=("$src"); fi
+done
+xcrun swiftc -j 4 -I Sources/CWebTranslation -target "$(uname -m)-apple-macosx15.0" -I build/tinyasr/module "${inputs[@]}" \
+    Scripts/MVPChecks.swift Scripts/PlaybackChecks.swift build/tinyasr/upstream/target/release/libtinyasr.a -lsqlite3 -o "$tmp/check"
+"$tmp/check" mac-live "$tmp/store"

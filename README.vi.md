@@ -10,7 +10,10 @@ Giao diện chính dùng bố cục A xếp dọc, với lịch sử ở thanh b
 
 ## Cài đặt và mở ứng dụng
 
-Yêu cầu Mac Apple Silicon chạy macOS 15 trở lên. Nếu đã có bản dựng, mở `build/Meeting Trans.app` từ Finder. Để tự dựng, cài Xcode Command Line Tools rồi chạy các lệnh sau trong thư mục gốc của repo.
+[Tải bản Mac](https://github.com/koryudev/meeting-trans/releases/latest) cho Apple Silicon chạy macOS 15 trở lên. Mở DMG và kéo Meeting Trans vào Applications. Bản này ký ad-hoc, chưa được Apple công chứng. Chọn **Tải HY-MT** để tải một lần 1,13 GB từ Tencent qua Hugging Face hoặc **Chỉ chép lời** để dùng TinyASR ngay. Xem [điều khoản mô hình](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) trước khi tải. Dự án độc lập, không liên kết với Tencent.
+
+### Tự dựng trên Mac
+ Nếu đã có bản dựng, mở `build/Meeting Trans.app` từ Finder. Để tự dựng, cài Xcode Command Line Tools rồi chạy các lệnh sau trong thư mục gốc của repo.
 
 ```sh
 ./Scripts/build.sh
@@ -36,6 +39,10 @@ Khi thiếu thư viện hoặc model trong `build/tinyasr/`, script cần Python
 
 ### Theo dõi lời thoại
 
+- **Lọc mic** mặc định bật. App giảm tiếng ù và tiếng nền đều của micro trước khi lưu AAC và chép lời. Nút cạnh đồng hồ mức âm cho phép bật hoặc tắt ngay trong phiên. Menu bộ dịch và menu dấu ba chấm trên cửa sổ nổi cũng có **Khử nhiễu mic**. Tiếng ứng dụng, lượt thử mức âm và các bản ghi cũ không qua bộ lọc.
+- **Auto → EN + VI** hiển thị cả tiếng Anh và tiếng Việt. Bấm vào cụm ngôn ngữ để đổi tiếng gốc và chọn một hoặc nhiều tiếng trong mục **Hiển thị**. Nút bên cạnh cho biết bộ dịch đang dùng. Nếu người nói dùng một trong các tiếng đã chọn, app giữ nguyên dòng đó và chỉ dịch phần còn lại. Với một đích, nguyên văn tạm hiện cho đến khi dịch xong. Lịch sử vẫn giữ nguyên văn.
+- Khi họp trực tuyến, bấm **Tạm dừng** để chọn lại ứng dụng trong cùng chế độ, rồi **Tiếp tục**. Bấm **Mở nổi** để ẩn cửa sổ chính. Đóng cửa sổ nổi hoặc bấm mũi tên để quay lại mà không kết thúc phiên.
+
 - Nguyên văn có thể xuất hiện khi người nói còn đang nói. Khi bật dịch, bản dịch tạm có thể cập nhật theo nguyên văn và được thay bằng kết quả cuối. Lịch sử lưu các lượt đã chốt.
 - **Tự động cuộn** bật mặc định khi họp và theo dõi cả câu dịch đang dài ra. Nếu bản dịch dài hơn khung, app cuộn từng phần cách nhau 2 giây, giữ lại khoảng 28% chiều cao khung để đọc nối tiếp. Khi câu gốc nối dài, phần đã dịch vẫn hiển thị tạm trong lúc chờ bản mới. Cuộn lên để đọc lại, bấm mũi tên **Trở về trực tiếp** để tiếp tục. Có thể đổi chế độ trong menu dịch ở cửa sổ chính hoặc menu dấu ba chấm ở cửa sổ nổi. Chọn **Mở nổi** khi đang họp để hiển thị phụ đề cạnh Teams. Dùng **Khung** hoặc **Thanh** để đổi kiểu trong cùng phiên.
 - Kéo cửa sổ nổi bằng tay nắm. Dùng **A− / A+** để chỉnh chữ và menu để ẩn nguyên văn, chỉnh độ đục, đổi đích dịch hoặc điều khiển phiên. Nút mũi tên mở lại cửa sổ chính. Có thể mở lại từng cửa sổ từ menu **Cửa sổ**. Đóng hoặc ẩn cửa sổ giữa phiên vẫn tiếp tục thu.
@@ -55,8 +62,8 @@ Menu dịch ghi nhớ lựa chọn cho lần mở sau.
 {"apiKey":"API_KEY_CUA_BAN"}
 ```
 
-- **Ngôn ngữ gốc** mặc định tự nhận Nhật, Anh và Việt. Khi họp online, khóa Nhật hoặc Anh chỉ áp dụng cho tiếng ứng dụng. Micro vẫn tự nhận cả ba tiếng.
-- Lời Nhật và Anh được dịch sang Việt. Với lời Việt, **Dịch lời tôi sang → Tự động** dùng lượt Nhật hoặc Anh đã chốt, đủ tin cậy và gần nhất trước lượt Việt. Khi họp online, ngữ cảnh lấy từ tiếng ứng dụng. Khi họp trực tiếp, ngữ cảnh lấy từ micro. Nếu nói tiếng Việt trước, chọn **Tiếng Nhật** hoặc **Tiếng Anh** khi app hỏi. Lựa chọn tạm dùng đến khi có ngữ cảnh đối phương. Bạn cũng có thể khóa đích Nhật hoặc Anh từ menu cho các lượt Việt tiếp theo.
+- **Ngôn ngữ gốc** mặc định tự nhận Nhật, Anh và Việt. Khi họp online, khóa ngôn ngữ chỉ áp dụng cho tiếng ứng dụng. Micro vẫn tự nhận cả ba tiếng.
+- Khi chọn **Tự động theo lượt trả lời**, lời Nhật và Anh được dịch sang Việt. Với lời Việt, **Dịch lời tôi sang → Tự động** dùng lượt Nhật hoặc Anh đã chốt, đủ tin cậy và gần nhất trước lượt Việt. Khi họp online, ngữ cảnh lấy từ tiếng ứng dụng. Khi họp trực tiếp, ngữ cảnh lấy từ micro. Nếu nói tiếng Việt trước, chọn **Tiếng Nhật** hoặc **Tiếng Anh** khi app hỏi. Lựa chọn tạm dùng đến khi có ngữ cảnh đối phương. Bạn cũng có thể khóa đích Nhật hoặc Anh từ menu cho các lượt Việt tiếp theo.
 - **Nói nháp qua micro.** Khi họp online, tắt mic trong Teams, kiểm tra mức micro trong Meeting Trans rồi nói tiếng Việt. Meeting Trans vẫn thu từ thiết bị và lưu lời nháp nói như một lượt thoại. Khi sẵn sàng trả lời, bật lại mic trong Teams.
 - **Gõ câu nháp.** Trong phiên đang ghi hoặc đã tạm dừng, mở **Soạn câu trả lời**, gõ tiếng Việt và bấm **Dịch** hoặc **Enter**. **Shift+Enter** xuống dòng, **Esc** thu gọn và Enter xác nhận chữ trước nếu bộ gõ đang ghép chữ. App dùng đích bạn đã khóa hoặc lượt đối phương đã chốt gần nhất. Nếu chưa có đích, app hỏi Nhật hoặc Anh trước khi gửi. Bản nháp dùng chung giữa cửa sổ chính và cả hai kiểu cửa sổ nổi. Dùng **Sao chép** để tự dán bản dịch hoặc **Xóa** để bỏ nháp và kết quả.
 
@@ -96,6 +103,7 @@ Chạy từ thư mục gốc sau khi đã chuẩn bị bản dựng và bộ Tin
 | `./Scripts/check-archive-endurance.sh` | Ghi và đọc lại hai nguồn âm thanh mẫu dài 60 phút ở tốc độ tăng tốc. |
 | `./Scripts/check-hymt.sh` | Dịch năm câu mẫu theo bốn chiều bằng model trong app, kiểm tra lỗi thiếu model. |
 | `./Scripts/check-mvp.sh` | Mẫu Nhật, Anh, Việt, dịch qua API giả lập, lưu và mở lại SQLite, phát lại và phục hồi trên kho thử riêng. Nếu thiếu WAV, script tạo mẫu bằng giọng macOS. |
+| `./Scripts/check-mac-live.sh` | Kiểm tra lọc mic, TinyASR, HY-MT và hai kiểu cửa sổ nổi bằng mẫu cục bộ. Chạy sau khi build và tạo mẫu qua check-mvp. |
 | `./Scripts/check-transcript-scroll.sh` | Kiểm tra cuộn và giữ vị trí đang đọc trong cửa sổ kiểm thử. Cần phiên macOS có giao diện đồ họa. |
 | `./Scripts/check-r1-speech.sh --self-test` | Tự kiểm cách tính chỉ số nhận dạng và độ trễ. |
 | `./Scripts/check-r1-speech.sh` | Đo nhận dạng và độ trễ nguyên văn trên giọng tổng hợp Kyoko, Samantha và Linh. Xem đường dẫn kết quả ở dòng `R1 evidence directory`. Mã thoát 2 báo có tiếng dưới ngưỡng 19/20 trên mẫu sạch, với kết quả đã được ghi. |

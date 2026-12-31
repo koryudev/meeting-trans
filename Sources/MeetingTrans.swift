@@ -60,9 +60,11 @@ struct MeetingTrans: App {
         let store = meetingStore()
         let saved = UserDefaults.standard.string(forKey: "translationProvider")
         let provider = saved.flatMap(TranslationProvider.init(rawValue:)) ?? .hyMT
-        return MeetingModel(store: store, initialProvider: provider, makeArchive: { meeting, onFailure in
+        let model = MeetingModel(store: store, initialProvider: provider, makeArchive: { meeting, onFailure in
             try await AudioArchive.open(meetingID: meeting.id, store: store, mode: meeting.mode, onFailure: onFailure)
         })
+        model.selectOutputs([.english, .vietnamese])
+        return model
     }
 
     private static func meetingStore() -> MeetingStore {
@@ -229,14 +231,14 @@ private struct MeterView: View {
                 HStack(spacing: 7) {
                     Text(title).fontWeight(.medium).lineLimit(1)
                     if checkingLevel || speaking {
-                        bar.controlSize(.small).frame(width: 68)
+                        bar.controlSize(.small).frame(width: 30)
                     } else {
-                        Capsule().fill(.quaternary).frame(width: 68, height: 4)
+                        Capsule().fill(.quaternary).frame(width: 30, height: 4)
                     }
                     Text(status)
                         .monospacedDigit()
                         .foregroundStyle(unavailable ? Color.orange : speaking ? tint : .secondary)
-                        .frame(width: 86, alignment: .leading)
+                        .frame(width: 76, alignment: .leading)
                 }
                 .font(.system(size: 12))
                 .fixedSize()
@@ -287,6 +289,10 @@ private struct MainMeetingView: View {
     @State private var pendingDeletion: Meeting?
     @State private var startingPreview = false
     @State private var testingTranslation = false
+    @State private var modelReady = HYModel.installed
+    @State private var download: Task<Void, Never>?
+    @State private var downloadError: String?
+    private var needsModel: Bool { meetings.provider == .hyMT && !modelReady }
     @State private var sampleResult: String?
 
     private var isLivePage: Bool { meetings.selectedMeeting == meetings.activeMeeting }
@@ -311,6 +317,20 @@ private struct MainMeetingView: View {
             VStack(spacing: 0) {
                 MeetingHeader(title: title, subtitle: subtitle, status: headerActions)
                 if isLivePage { liveSetup }
+                if needsModel {
+                    MeetingNotice(message: downloadError ?? (download == nil
+                        ? "Dịch ngoại tuyến cần tải HY-MT từ Tencent qua Hugging Face (1,13 GB). Xem điều khoản trước khi tải."
+                        : "Đang tải và kiểm tra HY-MT (1,13 GB)…")) {
+                        if let download {
+                            ProgressView().controlSize(.small)
+                            Button("Hủy") { download.cancel() }
+                        } else {
+                            Link("Điều khoản", destination: HYModel.license)
+                            Button("Tải HY-MT") { downloadModel() }
+                            Button("Chỉ chép lời") { meetings.selectProvider(.off) }
+                        }
+                    }.padding(.horizontal, 30)
+                }
                 notices
                 firstReplyTarget
                 if let meeting = meetings.showing {
@@ -408,7 +428,7 @@ private struct MainMeetingView: View {
         if isLivePage || meetings.showing == nil {
             let mode = meetings.showing?.mode ?? meetings.mode
             let source = mode.needsAppAudio ? capture.selectedApp.map { "\($0.name) + micro" } : "Micro"
-            return [mode.label, source, (meetings.showing?.language ?? meetings.recognitionMode).label]
+            return [mode.label, source, meetings.recognitionMode.label]
                 .compactMap { $0 }.joined(separator: " · ")
         }
         return "Bản ghi lời thoại · Lưu trên máy"
@@ -447,16 +467,12 @@ private struct MainMeetingView: View {
                 HStack(spacing: 12) {
                     sourcePicker
                     Button("Làm mới", action: capture.refresh)
-                    Picker("Ngôn ngữ gốc", selection: $meetings.language) {
-                        ForEach(MeetingLanguageMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .fixedSize()
                 }
                 .disabled(!canEdit)
                 Text(sourceHint).fixedSize(horizontal: false, vertical: true)
                     .font(.system(size: 12)).foregroundStyle(MeetingPalette.muted)
             }
-            HStack(spacing: 14) {
+            HStack(spacing: 8) {
                 if meetings.mode.needsAppAudio {
                     compactMeter(meetings.mode == .brave ? "Trình duyệt" : "Teams",
                                  source: .desktop, tint: MeetingPalette.accent, stats: capture.stats.desktop)
@@ -464,7 +480,16 @@ private struct MainMeetingView: View {
                 compactMeter("Micro", source: .microphone, tint: MeetingPalette.reply,
                              stats: capture.stats.microphone)
                     .accessibilityHint(capture.microphoneName)
+                Toggle(isOn: $meetings.denoiseMicrophone) {
+                    Label("Lọc mic", systemImage: meetings.denoiseMicrophone ? "checkmark.circle.fill" : "circle")
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("Khử nhiễu mic")
+                .help(meetings.denoiseMicrophone ? "Đang khử nhiễu mic · Bấm để tắt" : "Bật khử nhiễu mic")
                 Spacer(minLength: 0)
+                CaptionPicker(model: meetings)
                 translationMenu.layoutPriority(1)
             }
         }
@@ -503,14 +528,38 @@ private struct MainMeetingView: View {
         return Menu {
             TranslationOptions(model: meetings)
             if meetings.translationEnabled {
-                Button("Dịch thử một câu") { testTranslation() }.disabled(testingTranslation)
+                Button("Dịch thử một câu") { testTranslation() }.disabled(testingTranslation || needsModel)
             }
         } label: {
-            Label(label, systemImage: meetings.provider == .hyMT ? "cpu" : meetings.translationEnabled ? "cloud" : "icloud.slash")
+            HStack(spacing: 5) {
+                Image(systemName: "slider.horizontal.3")
+                Text(meetings.provider == .hyMT ? "HY-MT" : meetings.provider == .free ? "Google" :
+                     meetings.provider == .cloud ? "Cloud" : "Tắt dịch")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(MeetingPalette.original)
+            .padding(.horizontal, 9).frame(height: 28)
+            .background(MeetingPalette.muted.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .help("Bộ dịch · \(label)")
         .accessibilityLabel("Bộ dịch · \(label)")
+    }
+
+    private func downloadModel() {
+        guard download == nil else { return }
+        downloadError = nil
+        download = Task {
+            defer { download = nil }
+            do {
+                try await HYModel.download()
+                modelReady = HYModel.installed
+            } catch {
+                if !Task.isCancelled { downloadError = "Không tải được HY-MT. " + error.localizedDescription }
+            }
+        }
     }
 
     private func testTranslation() {
@@ -582,7 +631,7 @@ private struct MainMeetingView: View {
                 permissionMenu
                 if meetings.translationEnabled {
                     Button(testingTranslation ? "Đang dịch…" : "Dịch thử") { testTranslation() }
-                        .disabled(testingTranslation)
+                        .disabled(testingTranslation || needsModel)
                 }
                 Button(capture.isPreview ? "Kết thúc thử" : "Thử mức âm") {
                     Task { await togglePreview() }
@@ -607,7 +656,7 @@ private struct MainMeetingView: View {
                 Button(action: start) { Label("Bắt đầu", systemImage: "play.fill") }
                     .buttonStyle(MeetingButtonStyle(tone: .primary))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canStart && !(capture.isPreview && capture.phase == .running && !meetings.isShuttingDown))
+                    .disabled(needsModel || (!canStart && !(capture.isPreview && capture.phase == .running && !meetings.isShuttingDown)))
             }
         } else if let meeting = meetings.showing {
             translationMenu
@@ -625,7 +674,7 @@ private struct MainMeetingView: View {
     private var replyMenu: some View {
         let auto = meetings.automaticReplyTarget.map { "Tự động · \($0.label)" } ?? "Tự động"
         return HStack(spacing: 9) {
-            Text("Dịch sang").fixedSize()
+            Text("Trả lời").fixedSize()
             Menu {
                 Picker("Dịch lời tôi sang", selection: Binding(
                     get: { meetings.replyOverride }, set: meetings.setReplyOverride

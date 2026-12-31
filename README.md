@@ -15,7 +15,13 @@ Meeting Trans keeps the original words above each Vietnamese translation. Type y
 
 ## Run it on your Mac
 
-You need Apple Silicon, macOS 15 or later, Xcode Command Line Tools, Python 3 and a recent Rust toolchain with Cargo.
+[Download for Apple Silicon](https://github.com/koryudev/meeting-trans/releases/latest) · macOS 15 or later
+
+Open the DMG and drag Meeting Trans to Applications. The app is ad-hoc signed and has not been notarized by Apple. On first launch, choose **Tải HY-MT** for a one-time 1.13 GB download from Tencent on Hugging Face, or **Chỉ chép lời** for local transcription only. Review the [model terms](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) before downloading. Tencent is not affiliated with or endorsing this independent project.
+
+### Build from source
+
+You need Xcode Command Line Tools, Python 3 and a recent Rust toolchain with Cargo. Set `MEETING_EXTERNAL_HYMT=1` with a fresh app path to build without bundled translation weights.
 
 ```sh
 git clone https://github.com/koryudev/meeting-trans.git
@@ -38,7 +44,9 @@ To try a sentence without opening the microphone, click **Dịch thử**. The in
 
 Get permission to record. Grant microphone access and, for online meetings, system audio access when macOS asks. Click **Bắt đầu** to start and **Dừng** to finish.
 
-**Mở nổi** puts the captions above your meeting window. Switch between a subtitle strip and a conversation view. Scroll up to reread a line, then use the down arrow to catch up.
+**Auto → EN + VI** lets you select one or more caption languages. **Lọc mic** reduces microphone noise before recording and transcription. Meeting audio from the selected app stays unfiltered.
+
+**Mở nổi** hides the main window and puts the captions above your meeting window. Switch between a subtitle strip and a conversation view. Scroll up to reread a line, then use the down arrow to catch up.
 
 <p align="center"><img src="docs/subtitles.png" width="680" alt="A Vietnamese sentence translated into English in the floating subtitle strip."></p>
 

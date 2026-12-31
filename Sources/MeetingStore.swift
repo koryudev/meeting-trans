@@ -27,6 +27,7 @@ enum MeetingLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
 
 enum MeetingLanguageMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case automatic = "auto"
+    case vietnamese = "vi"
     case japanese = "ja"
     case english = "en"
 
@@ -76,12 +77,24 @@ struct Segment: Identifiable, Codable, Sendable {
     var translationState = TranslationState.local
     var translationError: String?
     var revision = 0
+    var outputs: [MeetingLanguage]?
+    var showSource: Bool {
+        guard let outputs, let language, translation != nil else { return true }
+        return outputs.contains(language)
+    }
+    var extraTarget: MeetingLanguage? {
+        outputs?.first { $0 != language && $0 != targetLanguage }
+    }
+    mutating func selectOutputs(_ selected: [MeetingLanguage]) {
+        outputs = selected
+        targetLanguage = selected.first { $0 != language } ?? language
+    }
 }
 
 extension Segment {
     private enum CodingKeys: String, CodingKey {
         case id, source, start, end, text, language, targetLanguage, languageConfidence, languageCorroborated
-        case translation, translationState, translationError, revision
+        case translation, translationState, translationError, revision, outputs
     }
 
     init(from decoder: Decoder) throws {
@@ -99,6 +112,7 @@ extension Segment {
         translationState = try values.decodeIfPresent(TranslationState.self, forKey: .translationState)
             ?? (translation == nil ? .local : .translated)
         translationError = try values.decodeIfPresent(String.self, forKey: .translationError)
+        outputs = try values.decodeIfPresent([MeetingLanguage].self, forKey: .outputs)
         revision = try values.decodeIfPresent(Int.self, forKey: .revision) ?? 0
     }
 }
@@ -231,7 +245,7 @@ final class MeetingStore: Sendable {
                 """, map: readMeeting)
             let segments = try db.query("""
                 SELECT meeting_id, segments.id, source, start_ms, end_ms, text, source_lang, target_lang,
-                       translation, translation_state, error_code, revision, language_confidence, language_corroborated
+                       translation, translation_state, error_code, revision, language_confidence, language_corroborated, display_languages
                 FROM segments JOIN meetings ON meetings.id = segments.meeting_id
                 WHERE meetings.state != 'deleting' ORDER BY meeting_id, start_ms, source, segments.id
                 """) {
@@ -338,19 +352,19 @@ final class MeetingStore: Sendable {
         try validate(segment)
         let changed = try db.execute("""
             INSERT INTO segments(id,meeting_id,source,start_ms,end_ms,source_lang,target_lang,text,translation,
-                                 translation_state,revision,error_code,language_confidence,language_corroborated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                 translation_state,revision,error_code,language_confidence,language_corroborated,display_languages) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET source = excluded.source, start_ms = excluded.start_ms,
               end_ms = excluded.end_ms, source_lang = excluded.source_lang, target_lang = excluded.target_lang,
               text = excluded.text, translation = excluded.translation, translation_state = excluded.translation_state,
               revision = excluded.revision, error_code = excluded.error_code,
-              language_confidence = excluded.language_confidence, language_corroborated = excluded.language_corroborated
+              language_confidence = excluded.language_confidence, language_corroborated = excluded.language_corroborated, display_languages = excluded.display_languages
             WHERE segments.meeting_id = excluded.meeting_id AND segments.revision <= excluded.revision
             """, [.text(segment.id.uuidString), .text(id.uuidString), .text(segment.source.rawValue),
                   .integer(try milliseconds(segment.start)), .integer(try milliseconds(segment.end)),
                   .init(segment.language?.rawValue), .init(segment.targetLanguage?.rawValue), .text(segment.text),
                   .init(segment.translation), .text(segment.translationState.rawValue), .integer(Int64(segment.revision)),
                   .init(segment.translationError), segment.languageConfidence.map { .real(Double($0)) } ?? .null,
-                  .integer(segment.languageCorroborated ? 1 : 0)])
+                  .integer(segment.languageCorroborated ? 1 : 0), .init(segment.outputs?.map(\.rawValue).joined(separator: ","))])
         if changed == 0 {
             let owner = try db.query("SELECT meeting_id FROM segments WHERE id = ?",
                                      [.text(segment.id.uuidString)]) { try $0.uuid(0) }.first
@@ -375,7 +389,8 @@ final class MeetingStore: Sendable {
                        targetLanguage: row.string(7).flatMap(MeetingLanguage.init(rawValue:)),
                        languageConfidence: row.optionalDouble(12).map(Float.init), languageCorroborated: row.int(13) == 1,
                        translation: row.string(8), translationState: try row.value(9, as: TranslationState.self),
-                       translationError: row.string(10), revision: Int(row.int(11)))
+                       translationError: row.string(10), revision: Int(row.int(11)),
+                       outputs: row.string(14)?.split(separator: ",").compactMap { MeetingLanguage(rawValue: String($0)) })
     }
 
     private func requireMeeting(_ id: UUID, in db: MeetingDatabase) throws {

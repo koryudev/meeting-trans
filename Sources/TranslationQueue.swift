@@ -18,8 +18,10 @@ struct TranslationInput: Equatable {
     let source: MeetingLanguage
     let target: MeetingLanguage
 
+    var extra: MeetingLanguage? = nil
+
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source == rhs.source && lhs.target == rhs.target && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+        lhs.extra == rhs.extra && lhs.source == rhs.source && lhs.target == rhs.target && lhs.text.utf8.elementsEqual(rhs.text.utf8)
     }
 }
 
@@ -35,7 +37,7 @@ struct PreviewTranslation: Equatable {
     var displayText: String? { text ?? displayedPrefix }
 
     func translatedPrefix(for next: TranslationInput) -> String? {
-        guard input.source == next.source, input.target == next.target,
+        guard input.extra == next.extra, input.source == next.source, input.target == next.target,
               next.text.hasPrefix(input.text) else { return nil }
         return displayText
     }

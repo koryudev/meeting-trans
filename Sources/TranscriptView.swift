@@ -17,7 +17,10 @@ func floatingSubtitle(in turns: [Segment]) -> Segment? {
 }
 
 func transcriptPair(for segment: Segment, in meeting: Meeting) -> String {
-    [meeting.language(of: segment)?.rawValue.uppercased() ?? "?",
+    if let outputs = segment.outputs {
+        return (meeting.language(of: segment)?.rawValue.uppercased() ?? "?") + " → " + outputs.map { $0.rawValue.uppercased() }.joined(separator: ", ")
+    }
+    return [meeting.language(of: segment)?.rawValue.uppercased() ?? "?",
      meeting.translationTarget(of: segment)?.rawValue.uppercased()]
         .compactMap { $0 }.joined(separator: " → ")
 }
@@ -74,7 +77,9 @@ func transcriptTurns(in meeting: Meeting, model: MeetingModel) -> [TranscriptTur
                                   targetLanguage: translation?.key.target ?? localTarget,
                                   translation: translation?.displayText, translationState: translation?.state ?? .local,
                                   translationError: translation?.error, revision: line.revision)
-            turns.append(TranscriptTurn(segment: segment, preview: line))
+            var live = segment
+            if !model.outputs.isEmpty { live.selectOutputs(model.outputs) }
+            turns.append(TranscriptTurn(segment: live, preview: line))
         }
     }
     return turns.sorted { transcriptOrder($0.segment, $1.segment) }
@@ -82,6 +87,7 @@ func transcriptTurns(in meeting: Meeting, model: MeetingModel) -> [TranscriptTur
 
 @MainActor
 func transcriptStatus(_ segment: Segment, in meeting: Meeting, model: MeetingModel) -> String? {
+    if segment.outputs != nil && segment.language == segment.targetLanguage { return nil }
     if let error = segment.translationError { return error }
     if segment.translationState == .pending { return "Đang dịch" }
     if segment.languageIsUncertain {
@@ -140,6 +146,7 @@ struct TranscriptRow: View {
     let isReply: Bool
     let isTemporary: Bool
     let status: String?
+    var inHistory = false
     var action: Action?
     var correction: TranscriptCorrectionMenu?
 
@@ -164,11 +171,13 @@ struct TranscriptRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text(segment.text)
+                if inHistory || segment.showSource {
+                    Text(segment.text)
                     .font(.system(size: 15))
                     .foregroundStyle(MeetingPalette.original)
                     .padding(.vertical, 1)
                     .textSelection(.enabled)
+                }
                 if let translation = segment.translation, !translation.isEmpty {
                     Text(translation)
                         .font(.system(size: 19, weight: .semibold))
@@ -265,6 +274,7 @@ struct TranscriptView: View {
             isReply: turn.language(in: meeting) == .vietnamese,
             isTemporary: turn.isProvisional || (isLive && isWaiting),
             status: turn.status(in: meeting, model: model),
+            inHistory: !isLive,
             action: turn.isProvisional ? nil : rowAction?(meeting, segment),
             correction: turn.offersCorrection
                 ? TranscriptCorrectionMenu(model: model, edits: edits, meetingID: meeting.id, segmentID: segment.id)

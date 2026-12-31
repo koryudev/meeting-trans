@@ -32,6 +32,18 @@ final class MeetingModel: ObservableObject {
 
     @Published var language = MeetingLanguageMode.automatic
     @Published var mode = InputMode.brave
+    @Published private(set) var roomLanguage = MeetingLanguageMode.automatic
+    @Published private(set) var outputs: [MeetingLanguage] = []
+    func selectLanguage(_ value: MeetingLanguageMode) {
+        guard value != recognitionMode else { return }
+        if mode == .room { roomLanguage = value } else { language = value }
+        runner?.selectLanguage(value.fixedLanguage, on: mode == .room ? .microphone : .desktop)
+    }
+    func selectOutputs(_ value: [MeetingLanguage]) {
+        if let runner, let id = activeMeeting { collect(runner, meetingID: id) }
+        outputs = value
+        refreshPreviewTranslations()
+    }
     @Published var selectedMeeting: UUID? {
         didSet {
             if let oldValue, oldValue != selectedMeeting { playback.invalidate(meetingID: oldValue) }
@@ -39,6 +51,12 @@ final class MeetingModel: ObservableObject {
     }
     @Published private(set) var provider: TranslationProvider = .off
     @Published var autoScroll = true
+    @Published var denoiseMicrophone = true {
+        didSet {
+            defaults.set(denoiseMicrophone, forKey: "denoiseMicrophone")
+            audioInput?.setDenoising(denoiseMicrophone)
+        }
+    }
 
     var translationEnabled: Bool { provider != .off }
 
@@ -160,7 +178,12 @@ final class MeetingModel: ObservableObject {
             throw rejectedConfiguration.problem
         }
         do {
-            return try await translator.translate(input.text, from: input.source, to: input.target, using: config)
+            let primary = try await translator.translate(input.text, from: input.source, to: input.target, using: config)
+            guard let extra = input.extra else { return primary }
+            try Task.checkCancellation()
+            guard translationEnabled, !isShuttingDown else { throw CancellationError() }
+            let second = try await translator.translate(input.text, from: input.source, to: extra, using: config)
+            return "\(input.target.rawValue.uppercased())  \(primary)\n\(extra.rawValue.uppercased())  \(second)"
         } catch let problem as TranslationProblem {
             try Task.checkCancellation()
             switch problem {
@@ -200,6 +223,7 @@ final class MeetingModel: ObservableObject {
         playback = MeetingPlayback(store: store, audio: playbackAudio)
         self.translator = translator
         self.defaults = defaults
+        denoiseMicrophone = defaults.object(forKey: "denoiseMicrophone") as? Bool ?? true
         self.modelDirectory = modelDirectory
         self.now = now
         self.sleepNotifications = sleepNotifications
@@ -242,7 +266,7 @@ final class MeetingModel: ObservableObject {
 
     var liveMeeting: Meeting? { meetings.first { $0.id == activeMeeting } }
 
-    var recognitionMode: MeetingLanguageMode { mode == .room ? .automatic : language }
+    var recognitionMode: MeetingLanguageMode { mode == .room ? roomLanguage : language }
 
     var isPlaybackLocked: Bool { isShuttingDown || isBusy || activeMeeting != nil }
 
@@ -259,7 +283,7 @@ final class MeetingModel: ObservableObject {
             meeting.language(of: $0) == .vietnamese && $0.targetLanguage == nil
                 && !waitsForReplyContext($0, in: meeting)
         }) { return true }
-        guard meeting.id == activeMeeting, !previews.isEmpty else { return false }
+        guard outputs.isEmpty, meeting.id == activeMeeting, !previews.isEmpty else { return false }
         let context = replyContext(in: meeting)
         return previews.contains {
             !$0.languageIsUncertain && $0.language == .vietnamese && !$0.preview.isEmpty
@@ -307,7 +331,7 @@ final class MeetingModel: ObservableObject {
             guard let modelDirectory else {
                 throw CaptureIssue("Không tìm thấy model TinyASR trong app.")
             }
-            let language = mode == .room ? MeetingLanguageMode.automatic : self.language
+            let language = recognitionMode
             await loadHistory()
             try checkPreparation()
             let models = try await Task.detached(priority: .userInitiated) {
@@ -324,8 +348,9 @@ final class MeetingModel: ObservableObject {
             }
             self.archive = archive
             try checkPreparation()
-            let runner = TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: meeting.language.fixedLanguage)
-            let audioInput = SessionAudioInput { chunk in
+            let runner = TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: mode == .room ? nil : meeting.language.fixedLanguage)
+            if mode == .room, let fixed = roomLanguage.fixedLanguage { runner.selectLanguage(fixed, on: .microphone) }
+            let audioInput = SessionAudioInput(denoise: denoiseMicrophone) { chunk in
                 archive?.receive(chunk)
                 runner.receive(chunk)
             }
@@ -547,6 +572,7 @@ final class MeetingModel: ObservableObject {
         switch event {
         case .began(let source, let time, _):
             guard time.isFinite else { return }
+            if source == .microphone { audioInput?.resetMicrophone() }
             runner?.finishSource(source)
         case .ended(_, let time):
             guard time.isFinite else { return }
@@ -659,7 +685,7 @@ final class MeetingModel: ObservableObject {
               segment.translation == nil, let source = meeting.language(of: segment),
               let target = meeting.translationTarget(of: segment),
               !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return (source == .vietnamese) != (target == .vietnamese)
+        return source != target
     }
 
     func retryTranslation(meeting id: UUID, segment: UUID? = nil) {
@@ -753,7 +779,9 @@ final class MeetingModel: ObservableObject {
         }
         corrected.revision = original.revision + 1
         var updated = meetings[index]
-        if language == updated.language(of: updated.segments[row]) {
+        if let selected = updated.segments[row].outputs {
+            corrected.selectOutputs(selected)
+        } else if language == updated.language(of: updated.segments[row]) {
             corrected.targetLanguage = updated.segments[row].targetLanguage
         } else if language != .vietnamese {
             corrected.targetLanguage = .vietnamese
@@ -923,6 +951,12 @@ final class MeetingModel: ObservableObject {
             guard archiveEdits[meeting.id]?.contains(meeting.segments[index].id) != true else { continue }
             let segment = meeting.segments[index]
             guard let language = meeting.language(of: segment) else { continue }
+            if !outputs.isEmpty && newlyRecognized.contains(segment.id) {
+                meeting.segments[index].selectOutputs(outputs)
+                meeting.segments[index].revision += 1
+                resolved.insert(segment.id)
+                continue
+            }
             let override = newlyRecognized.contains(segment.id) ? replyOverride : nil
             if language == .vietnamese, override == nil, waitsForReplyContext(segment, in: meeting) { continue }
             guard let target = target(for: language, at: segment.start, override: override,
@@ -944,10 +978,10 @@ final class MeetingModel: ObservableObject {
             let original = preview.preview
             guard !preview.languageIsUncertain, let source = preview.language,
                   !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let target = target(for: source, at: preview.start, override: replyOverride, context: context, in: meeting)
+                  let target = outputs.isEmpty ? target(for: source, at: preview.start, override: replyOverride, context: context, in: meeting) : outputs.first(where: { $0 != source })
             else { continue }
             eligible.insert(preview.id)
-            let input = TranslationInput(text: original, source: source, target: target)
+            let input = TranslationInput(text: original, source: source, target: target, extra: outputs.first { $0 != source && $0 != target })
             if previewRevisions[preview.id] == preview.revision,
                previewTranslations[preview.id]?.input == input { continue }
             translationQueue.cancel(meeting: id, segment: preview.id, isFinal: false)
@@ -990,7 +1024,7 @@ final class MeetingModel: ObservableObject {
               row.translationState == .pending || preparingFinals[row.id] != nil,
               let prefix = finalizedPreviewResults[row.id], prefix.key.meeting == meeting.id,
               prefix.key.source == meeting.language(of: row),
-              prefix.key.target == meeting.translationTarget(of: row) else { return row }
+              prefix.input.extra == row.extraTarget, prefix.key.target == meeting.translationTarget(of: row) else { return row }
         var display = row
         display.translation = prefix.displayText
         display.translationState = .pending
@@ -1015,7 +1049,7 @@ final class MeetingModel: ObservableObject {
                                          source: source, target: target, isFinal: true)
                 preparingFinals[id] = key
                 preparations.append(key)
-                let input = TranslationInput(text: segment.text, source: source, target: target)
+                let input = TranslationInput(text: segment.text, source: source, target: target, extra: segment.extraTarget)
                 segment.translationError = nil
                 if let cached = finalizedPreviewResults[id], cached.key.meeting == meeting.id,
                    cached.input == input, let text = cached.text {
@@ -1046,7 +1080,7 @@ final class MeetingModel: ObservableObject {
                 if segment.translationState != .pending {
                     finalizedPreviewResults.removeValue(forKey: key.segment)
                 } else {
-                    let input = TranslationInput(text: segment.text, source: key.source, target: key.target)
+                    let input = TranslationInput(text: segment.text, source: key.source, target: key.target, extra: segment.extraTarget)
                     translationQueue.enqueue(key, input: input, audioSource: segment.source)
                 }
             }
