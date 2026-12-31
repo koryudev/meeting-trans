@@ -1,0 +1,95 @@
+import Foundation
+
+struct SessionClock: Sendable {
+    let origin: Double
+    private var pausedAt: Double?
+    private var excluded: Double = 0
+
+    init(origin: Double) { self.origin = origin }
+
+    func seconds(at time: Double) -> Double {
+        max(0, (pausedAt ?? time) - origin - excluded)
+    }
+
+    func milliseconds(at time: Double) -> Int64 {
+        Int64((seconds(at: time) * 1000).rounded())
+    }
+
+    mutating func pause(at time: Double) {
+        guard pausedAt == nil else { return }
+        pausedAt = max(origin, time)
+    }
+
+    mutating func resume(at time: Double) {
+        guard let pausedAt else { return }
+        excluded += max(0, time - pausedAt)
+        self.pausedAt = nil
+    }
+}
+
+protocol MeetingAudioArchive: Sendable {
+    /// Called from capture. Enqueue bounded writer work and return promptly.
+    func receive(_ chunk: PCMChunk)
+    func pause() async throws
+    func finish() async throws
+}
+
+/// Serializes admission with pause/stop. No encoding or inference runs here.
+final class SessionAudioInput: @unchecked Sendable {
+    private struct Epoch {
+        let id: UUID
+        let start: Double
+        let clock: SessionClock
+        var end: Double?
+    }
+
+    private let lock = NSLock()
+    private let deliver: @Sendable (PCMChunk) -> Void
+    private var epoch: Epoch?
+    private var lastSampleEnd = -Double.infinity
+    private var acceptedSamples = false
+
+    var receivedAudio: Bool { lock.withLock { acceptedSamples } }
+
+    init(deliver: @escaping @Sendable (PCMChunk) -> Void) {
+        self.deliver = deliver
+    }
+
+    func open(id: UUID, at time: Double, clock: SessionClock) {
+        lock.withLock { epoch = Epoch(id: id, start: max(time, lastSampleEnd), clock: clock) }
+    }
+
+    /// Let a buffer already admitted before the button press end on its last sample.
+    func freeze(at time: Double) -> Double {
+        lock.withLock {
+            let boundary = max(time, lastSampleEnd)
+            epoch?.end = boundary
+            return boundary
+        }
+    }
+
+    func close() { lock.withLock { epoch = nil } }
+
+    func receive(_ chunk: PCMChunk, epochID: UUID) {
+        lock.withLock {
+            guard let epoch, epoch.id == epochID, chunk.pts.isFinite,
+                  chunk.rate >= 8_000, chunk.rate <= 384_000, !chunk.samples.isEmpty else { return }
+            let framesBeforeStart = max(0, ((epoch.start - chunk.pts) * chunk.rate).rounded(.up))
+            guard framesBeforeStart < Double(chunk.samples.count) else { return }
+            let first = Int(framesBeforeStart)
+            let pts = max(epoch.start, chunk.pts + Double(first) / chunk.rate)
+            var last = chunk.samples.count
+            if let end = epoch.end {
+                let frames = ((end - pts) * chunk.rate).rounded(.down)
+                guard frames > 0 else { return }
+                last = first + Int(min(frames, Double(last - first)))
+            }
+            let samples = first == 0 && last == chunk.samples.count
+                ? chunk.samples : Array(chunk.samples[first..<last])
+            lastSampleEnd = max(lastSampleEnd, pts + Double(samples.count) / chunk.rate)
+            acceptedSamples = true
+            deliver(PCMChunk(source: chunk.source, rate: chunk.rate, pts: epoch.clock.seconds(at: pts),
+                             samples: samples))
+        }
+    }
+}

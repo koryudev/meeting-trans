@@ -1,0 +1,5 @@
+module CWebTranslation {
+    header "WebTranslation.h"
+    link "curl"
+    export *
+}

@@ -1,0 +1,14 @@
+/build/
+/Evidence/
+/.superpowers/
+*.app/
+*.sqlite*
+*.m4a
+*.wav
+*.gguf
+*.tzf
+*.onnx
+*.log
+.env*
+*credentials*.json
+*api-key*.json

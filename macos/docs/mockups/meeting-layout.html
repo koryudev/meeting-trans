@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting Trans · Bản xem thử</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e7e9f2;color:#202338;font:15px -apple-system,BlinkMacSystemFont,sans-serif}
+button,select{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer;border-radius:9px;padding:10px 14px}
+button:hover,select:hover{background:#8585bd20}
+header,footer,.flex,nav,.logo,.meta{display:flex;align-items:center;gap:12px}
+header{max-width:1120px;margin:24px auto 16px;justify-content:space-between;padding:0 6px}
+nav{background:#d8dbe8;padding:4px;gap:3px;font-weight:550;font-size:14px}
+.active{background:white!important;box-shadow:0 1px 4px #18224a19}
+main{max-width:1120px;margin:auto;background:white;border-radius:21px;overflow:hidden;display:grid;grid-template-columns:231px 1fr;box-shadow:0 22px 60px #32385521}
+aside{background:#1e2036;color:#eceefd;padding:23px 14px;display:flex;flex-direction:column;gap:6px}
+.logo{font-size:19px;font-weight:650;margin:6px 8px 30px}
+.wave{display:inline-flex;align-items:center;gap:3px;color:#a8a2ff}
+i{display:block;background:currentColor;width:4px;border-radius:6px}
+aside button{text-align:left;width:100%;padding:13px;font-weight:550;font-size:14px}
+aside .on{background:#3b3c60;color:white}
+small{display:block;font-size:12px;font-weight:400;margin-top:6px;color:#acb1c8}
+label{font-size:11px;color:#a6abc5;letter-spacing:1.45px;font-weight:600;margin:24px 12px 6px}
+aside select{background:#30324d;width:100%;font-size:14px}
+section{min-width:0}
+.top,footer{padding:22px 30px;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:23px;letter-spacing:-.65px;margin:0 0 6px}
+.sub,.meta,footer{color:#71758b;font-size:13px}
+#status{color:#b83d50;background:#fff0f2;border-radius:20px;padding:8px 12px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#lines{padding:0 28px 18px}
+article{padding:17px 14px;border-top:1px solid #edecf4}
+.meta{font-weight:550;gap:9px;margin-bottom:8px}
+.lang{font-size:11px;color:#594aca;background:#efedff;padding:4px 7px;border-radius:5px}
+.mine .lang{color:#05766b;background:#dbf5f1}
+time{color:#888da1;font-weight:400;font-variant-numeric:tabular-nums}
+.sentence{display:grid;gap:5px;line-height:1.46;color:#64687b}
+.cols .sentence{grid-template-columns:1fr 1fr;gap:24px}
+strong{color:#1c2036;font-size:19px;letter-spacing:-.2px;font-weight:580}
+.mine strong{color:#087469}
+.draft,.playing{background:#f4f3ff;border-radius:12px;border-color:transparent}
+.draft strong{color:#5648c3}
+em{margin-left:auto;color:#6353d1;font-size:12px;font-style:normal}
+footer{border-top:1px solid #edecf4;background:#fafaff}
+footer select{background:#eeecff;color:#5646ba;font-weight:600}
+#pause{background:#242744;color:white;font-weight:550}
+.play{padding:4px 9px;background:#eeecff;color:#594aca;margin-left:auto;font-size:12px}
+.note{text-align:center;font-size:13px;color:#676d86;padding:18px}
+@media(max-width:850px){main{grid-template-columns:1fr}aside{display:grid;grid-template-columns:repeat(3,1fr);padding:8px}.logo,aside label,aside small{display:none}aside select{grid-column:1/-1}header{flex-wrap:wrap;padding:0 12px}#lines{padding:0 8px 12px}.top,footer{padding:18px}strong{font-size:17px}}
+</style>
+<header><b>Khi đang họp, bạn thích đọc theo bố cục nào?</b>
+<nav><button class="active" data-choice="stack" onclick="layout(this,false)">A · Xếp dọc</button><button data-choice="columns" onclick="layout(this,true)">B · Hai cột</button></nav></header>
+<main>
+<aside>
+<div class="logo"><span class="wave"><i style="height:11px"></i><i style="height:25px"></i><i style="height:18px"></i><i style="height:30px"></i><i style="height:13px"></i></span>Meeting Trans</div>
+<button class="on" onclick="showMeeting(0)">●　Đang họp</button>
+<label>LỊCH SỬ</label>
+<button onclick="showMeeting(1)">Kế hoạch phát hành<small>Hôm qua · 24 phút</small></button>
+<button onclick="showMeeting(2)">Đánh giá giao diện<small>28 thg 12 · 18 phút</small></button>
+<label style="margin-top:auto;padding-top:28px">NGUỒN ÂM THANH</label>
+<select aria-label="Nguồn âm thanh" onchange="render()" id="source"><option>Teams Web + mic</option><option>Teams Desktop + mic</option><option>Họp trực tiếp</option></select>
+</aside>
+<section>
+<div class="top flex"><div><h1 id="title"></h1><div class="sub" id="sub"></div></div><span id="status"></span></div>
+<div id="lines"></div>
+<footer id="live"><div class="flex">Dịch lời tôi sang<select id="target" onchange="render()"><option>Tự động</option><option>Tiếng Nhật</option><option>Tiếng Anh</option></select></div><button id="pause" onclick="paused=!paused;render()">Ⅱ　Tạm dừng</button></footer>
+<footer id="history" hidden><span id="hint">Chọn một câu để nghe giọng đọc mẫu</span><button onclick="showMeeting(0)">Trở lại cuộc họp ↗</button></footer>
+</section></main>
+<div class="note">Bản xem thử · Hội thoại minh họa · Micro và ghi âm đang tắt</div>
+<script>
+const el=id=>document.getElementById(id)
+const titles=['Họp tiến độ dự án','Kế hoạch phát hành','Đánh giá giao diện']
+const meetings=[
+[['08:12','JA','今週の進捗はいかがですか？','Tuần này công việc tiến triển thế nào rồi?'],
+['08:19','VI','Tôi đã hoàn thành phần đăng nhập.','ログイン機能の実装が完了しました。','I’ve finished implementing sign-in.'],
+['08:26','EN','Can we test it this afternoon?','Chiều nay mình kiểm thử được không?'],
+['08:32','VI','Được, tôi sẽ gửi bản thử lúc hai giờ.','はい、午後2時にテスト版を送ります。','Yes, I’ll send the test build at 2 PM.']],
+[['02:10','EN','When can we release the update?','Khi nào mình có thể phát hành bản cập nhật?'],['02:16','VI','Sáng thứ Sáu được đấy.','金曜日の朝がいいですね。','Friday morning works.'],['02:21','JA','では、金曜日にしましょう。','Vậy chốt thứ Sáu nhé.']],
+[['01:12','JA','文字をもう少し大きくできますか？','Có thể tăng cỡ chữ thêm chút nữa không?'],['01:18','VI','Tôi sẽ chỉnh lại ngay.','すぐに修正します。','I’ll adjust it right away.'],['01:24','EN','That’s much easier to read.','Như vậy dễ đọc hơn nhiều.']]]
+let current=0,paused=false,playing=-1
+function layout(button,columns){
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b===button))
+ el('lines').classList.toggle('cols',columns)
+}
+function showMeeting(index){
+ speechSynthesis.cancel()
+ playing=-1
+ current=index
+ render()
+}
+function render(){
+ const live=current===0
+ document.querySelectorAll('aside button').forEach((b,i)=>b.classList.toggle('on',i===current))
+ el('title').textContent=titles[current]
+ el('sub').textContent=live?'Tự nhận diện · Nhật, Anh, Việt':'Bản ghi và lời dịch · Lưu trên máy'
+ el('status').textContent=live?(paused?'Ⅱ  Đã tạm dừng':'●  REC　08:35'):['','24:00','18:00'][current]
+ el('status').style.background=live?'':'#eeeef6'
+ el('live').style.display=live?'flex':'none'
+ el('history').style.display=live?'none':'flex'
+ el('pause').textContent=paused?'▶　Tiếp tục':'Ⅱ　Tạm dừng'
+ let last='JA'
+ el('lines').innerHTML=meetings[current].map(([time,lang,text,translation,english],i)=>{
+  const mine=lang==='VI'
+  if(!mine) last=lang
+  const dest=mine?((live && ['','JA','EN'][el('target').selectedIndex])||last):'VI'
+  const draft=live && i===3 && !paused
+  const source=live && el('source').selectedIndex===2?'Micro':mine?'Bạn':'Teams'
+  return '<article class="'+[mine?'mine':'',draft?'draft':'',playing===i?'playing':''].join(' ')+'"><div class="meta"><span class="lang">'+lang+' → '+dest+'</span>'+source+'<time>'+time+'</time>'+
+   (live?(draft?'<em>●　Đang dịch tạm</em>':''):'<button class="play" onclick="playLine('+i+')">'+(playing===i?'■ Dừng':'▶ Nghe lại')+'</button>')+
+   '</div><div class="sentence"><span>'+text+'</span><strong>'+(dest==='EN'?english:translation)+(draft?' …':'')+'</strong></div></article>'
+ }).join('')
+}
+function playLine(i){
+ speechSynthesis.cancel()
+ playing=playing===i?-1:i
+ render()
+ if(playing<0)return
+ const [,lang,text]=meetings[current][i]
+ const voice=new SpeechSynthesisUtterance(text)
+ voice.lang={JA:'ja-JP',EN:'en-US',VI:'vi-VN'}[lang]
+ voice.onend=voice.onerror=()=>{if(playing===i){playing=-1;render()}}
+ speechSynthesis.speak(voice)
+}
+render()
+</script></html>

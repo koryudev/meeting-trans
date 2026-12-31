@@ -1,0 +1,60 @@
+ja01	ja	おはようございます。今日の会議を始めます。
+ja02	ja	田中さんは新しい報告書を午後三時に送ります。
+ja03	ja	この音声が聞こえますか。
+ja04	ja	来週の月曜日までに見積もりをお願いします。
+ja05	ja	鈴木さんに二件の質問を送ってください。
+ja06	ja	画面を共有して、ログイン画面を表示してください。
+ja07	ja	新しい仕様書を木曜日の午前中に確認します。
+ja08	ja	本番のサーバーでデータベースの接続を確認します。
+ja09	ja	進捗は予定どおりで、大きな問題はありません。
+ja10	ja	明日までに五つのテストケースを準備できますか。
+ja11	ja	佐藤さんが予算の変更内容を説明します。
+ja12	ja	請求書の合計は一万二千円です。
+ja13	ja	ネットワークが安定したら、もう一度接続します。
+ja14	ja	このボタンを押すと、設定が保存されます。
+ja15	ja	金曜日の午後に三十分の打ち合わせを入れます。
+ja16	ja	山田さんは認証のエラーを調べています。
+ja17	ja	テスト用の環境で更新を試してください。
+ja18	ja	来月のリリースに向けて、優先順位を決めましょう。
+ja19	ja	録音が終わったら、議事録を確認してください。
+ja20	ja	最後に、担当者と締め切りをもう一度確認します。
+en01	en	Good morning, everyone. Let's start the meeting.
+en02	en	Alex will send the updated report at three this afternoon.
+en03	en	Can you hear my voice clearly?
+en04	en	Please send the estimate by next Monday.
+en05	en	Could you forward those two questions to Morgan?
+en06	en	Share your screen and open the login page.
+en07	en	I will review the new specification on Thursday morning.
+en08	en	Check the database connection on the production server.
+en09	en	The project is on schedule with no major issues.
+en10	en	Can we prepare five test cases by tomorrow?
+en11	en	Jordan will explain the changes to the budget.
+en12	en	The invoice total is twelve thousand dollars.
+en13	en	We can reconnect once the network is stable.
+en14	en	Press this button to save the settings.
+en15	en	Let's book thirty minutes for Friday afternoon.
+en16	en	Taylor is investigating the authentication error.
+en17	en	Try the upgrade in the test environment first.
+en18	en	We should set priorities for next month's release.
+en19	en	Please check the minutes when the recording ends.
+en20	en	Before we finish, let's confirm the owners and deadlines.
+vi01	vi	Chào buổi sáng, chúng ta bắt đầu cuộc họp nhé.
+vi02	vi	Chị Lan sẽ gửi báo cáo mới lúc ba giờ chiều.
+vi03	vi	Bạn có nghe rõ tiếng tôi không?
+vi04	vi	Vui lòng gửi báo giá trước thứ hai tuần sau.
+vi05	vi	Nhờ bạn chuyển hai câu hỏi này cho anh Minh.
+vi06	vi	Bạn chia sẻ màn hình và mở trang đăng nhập giúp tôi.
+vi07	vi	Tôi sẽ xem lại tài liệu đặc tả vào sáng thứ năm.
+vi08	vi	Hãy kiểm tra kết nối cơ sở dữ liệu trên máy chủ sản xuất.
+vi09	vi	Dự án vẫn đúng tiến độ và chưa có vấn đề lớn.
+vi10	vi	Ngày mai chúng ta có chuẩn bị được năm ca kiểm thử không?
+vi11	vi	Chị Hương sẽ giải thích các thay đổi trong ngân sách.
+vi12	vi	Tổng số tiền trên hóa đơn là mười hai triệu đồng.
+vi13	vi	Khi mạng ổn định, chúng ta sẽ kết nối lại.
+vi14	vi	Nhấn nút này để lưu các thiết lập.
+vi15	vi	Mình đặt lịch họp ba mươi phút vào chiều thứ sáu nhé.
+vi16	vi	Anh Nam đang tìm nguyên nhân của lỗi xác thực.
+vi17	vi	Hãy thử bản cập nhật trong môi trường kiểm thử trước.
+vi18	vi	Chúng ta cần xác định ưu tiên cho đợt phát hành tháng sau.
+vi19	vi	Khi ghi âm xong, vui lòng kiểm tra biên bản.
+vi20	vi	Trước khi kết thúc, hãy xác nhận người phụ trách và hạn chót.

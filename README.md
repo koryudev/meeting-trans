@@ -1,5 +1,7 @@
 # Meeting Trans
 
+**[Native macOS app (Swift)](macos/README.md)** — On Apple Silicon with macOS 15 or later, run `cd macos && ./Scripts/build.sh` from the repository root. The Swift app uses TinyASR and HY-MT locally by default. Google translation is optional. The instructions below cover the original desktop app.
+
 Real-time bilingual speech translator with high-accuracy Vietnamese speech recognition. Speak or play audio in one language, get live bilingual subtitles.
 
 100% offline — your audio never leaves your computer.

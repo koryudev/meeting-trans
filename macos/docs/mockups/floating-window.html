@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting Trans · Bản xem thử</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e7e9f2;color:#202338;font:15px -apple-system,BlinkMacSystemFont,sans-serif}
+button,select{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer;border-radius:9px;padding:10px 14px}
+button:hover,select:hover{background:#8585bd20}
+header,footer,.flex,nav,.logo,.meta{display:flex;align-items:center;gap:12px}
+header{max-width:1120px;margin:24px auto 16px;justify-content:space-between;padding:0 6px}
+nav{background:#d8dbe8;padding:4px;gap:3px;font-weight:550;font-size:14px}
+.active{background:white!important;box-shadow:0 1px 4px #18224a19}
+main{max-width:1120px;margin:auto;background:white;border-radius:21px;overflow:hidden;display:grid;grid-template-columns:231px 1fr;box-shadow:0 22px 60px #32385521}
+aside{background:#1e2036;color:#eceefd;padding:23px 14px;display:flex;flex-direction:column;gap:6px}
+.logo{font-size:19px;font-weight:650;margin:6px 8px 30px}
+.wave{display:inline-flex;align-items:center;gap:3px;color:#a8a2ff}
+i{display:block;background:currentColor;width:4px;border-radius:6px}
+aside button{text-align:left;width:100%;padding:13px;font-weight:550;font-size:14px}
+aside .on{background:#3b3c60;color:white}
+small{display:block;font-size:12px;font-weight:400;margin-top:6px;color:#acb1c8}
+label{font-size:11px;color:#a6abc5;letter-spacing:1.45px;font-weight:600;margin:24px 12px 6px}
+aside select{background:#30324d;width:100%;font-size:14px}
+section{min-width:0}
+.top,footer{padding:22px 30px;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:23px;letter-spacing:-.65px;margin:0 0 6px}
+.sub,.meta,footer{color:#71758b;font-size:13px}
+#status{color:#b83d50;background:#fff0f2;border-radius:20px;padding:8px 12px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#lines{padding:0 28px 18px}
+article{padding:17px 14px;border-top:1px solid #edecf4}
+.meta{font-weight:550;gap:9px;margin-bottom:8px}
+.lang{font-size:11px;color:#594aca;background:#efedff;padding:4px 7px;border-radius:5px}
+.mine .lang{color:#05766b;background:#dbf5f1}
+time{color:#888da1;font-weight:400;font-variant-numeric:tabular-nums}
+.sentence{display:grid;gap:5px;line-height:1.46;color:#64687b}
+.cols .sentence{grid-template-columns:1fr 1fr;gap:24px}
+strong{color:#1c2036;font-size:19px;letter-spacing:-.2px;font-weight:580}
+.mine strong{color:#087469}
+.draft,.playing{background:#f4f3ff;border-radius:12px;border-color:transparent}
+.draft strong{color:#5648c3}
+em{margin-left:auto;color:#6353d1;font-size:12px;font-style:normal}
+footer{border-top:1px solid #edecf4;background:#fafaff}
+footer select{background:#eeecff;color:#5646ba;font-weight:600}
+#pause{background:#242744;color:white;font-weight:550}
+.play{padding:4px 9px;background:#eeecff;color:#594aca;margin-left:auto;font-size:12px}
+.note{text-align:center;font-size:13px;color:#676d86;padding:18px}
+@media(max-width:850px){main{grid-template-columns:1fr}aside{display:grid;grid-template-columns:repeat(3,1fr);padding:8px}.logo,aside label,aside small{display:none}aside select{grid-column:1/-1}header{flex-wrap:wrap;padding:0 12px}#lines{padding:0 8px 12px}.top,footer{padding:18px}strong{font-size:17px}}
+</style>
+<style>
+#preview{max-width:1150px;margin:0 auto;padding:0 14px}
+#preview header{flex-wrap:wrap}
+#room{position:relative;isolation:isolate;border-radius:20px;background:#161821;color:white;overflow:hidden;height:clamp(510px,78vh,880px);display:grid;grid-template-rows:58px 1fr 70px;box-shadow:0 15px 50px #23294936}
+#room .flex{padding:0 22px}
+#room .board{display:grid;grid-template-columns:1fr 21%;gap:10px;padding:0 14px;min-height:0}
+#deck{background:#fffefa;color:#193332;display:flex;flex-direction:column;justify-content:center;border-radius:10px;padding:6%;overflow:hidden}
+#deck h2{font-size:clamp(24px,3.4vw,52px);letter-spacing:-1.5px;margin:18px 0 36px}
+#deck b{letter-spacing:2px;color:#198475;font-size:12px}
+#deck p{display:grid;grid-template-columns:30% 1fr;align-items:center;gap:12px;font-size:clamp(12px,1.3vw,18px);margin:12px 0}
+#deck span{background:#e8efec;border-radius:6px}
+#deck u{display:block;background:#168372;border-radius:6px;text-decoration:none;color:white;padding:9px 12px;font-weight:600}
+#people{display:grid;grid-template-rows:repeat(3,1fr);gap:10px}
+#people div{position:relative;background:#303448;display:grid;place-items:center;border-radius:10px}
+#people b{display:grid;place-items:center;width:clamp(42px,6vw,82px);aspect-ratio:1;background:#ffcea7;color:#74431f;border-radius:50%;font-size:clamp(16px,2vw,26px)}
+#people span{position:absolute;bottom:9px;left:10px;font-size:12px}
+#float{position:absolute;width:min(640px,96%);background:rgba(21,23,37,.94);backdrop-filter:blur(20px);border:1px solid #ffffff38;box-shadow:0 12px 35px #090c2040;border-radius:17px;padding:0 20px 18px}
+#grip{display:flex;align-items:center;gap:10px;cursor:grab;user-select:none;touch-action:none;padding:12px 0;color:#c6c9dc;font-size:12px}
+#grip:active{cursor:grabbing}
+#grip button{font-size:16px;padding:4px 7px;color:white}
+#float .original{color:#c2c6dd;font-size:.77em;margin-bottom:5px}
+#float .caption{font-size:21px;font-weight:560;line-height:1.43}
+#float .previous{font-size:.85em;border-bottom:1px solid #ffffff26;padding:12px 0;color:#d2d4e0;margin-bottom:12px}
+#float .previous:last-child{border:0;margin:0;color:#8de5d1;padding-bottom:0}
+#float:not(.panel) .previous{display:none}
+#float.panel{width:min(394px,96%)}
+#float.hideOriginal .original{display:none}
+#room .bar{justify-content:center;color:#d5d7e3;gap:22px;font-size:13px}
+#preview .note{padding:13px}
+@media(max-width:650px){#room .board{grid-template-columns:1fr}#people{display:none}#room .bar{gap:10px}#grip{gap:3px}#room .flex{padding:0 10px}#preview nav button{padding:8px}}
+</style>
+<div id="preview">
+<header><b>Cửa sổ nổi khi họp</b><nav><button class="active" data-choice="subtitle" onclick="positionFloat(false)">A · Thanh phụ đề</button><button data-choice="panel" onclick="positionFloat(true)">B · Khung hội thoại</button></nav><button onclick="switchScreen(false)">Cửa sổ chính ↗</button></header>
+<div id="room">
+<div class="flex"><b>Họp tiến độ dự án</b><span style="color:#a7abbf;margin-left:auto">08:35　 ·　 3 người</span></div>
+<div class="board">
+<div id="deck"><b>PRODUCT TEAM　 /　 SPRINT 12</b><h2>Release readiness</h2>
+<p>Sign-in<span><u style="width:100%">100%</u></span></p>
+<p>Dashboard<span><u style="width:80%">80%</u></span></p>
+<p>QA testing<span><u style="width:45%;background:#6684be">45%</u></span></p>
+<p>Documentation<span><u style="width:60%">60%</u></span></p>
+</div>
+<div id="people"><div><b>KT</b><span>Ken Tanaka</span></div><div style="box-shadow:inset 0 0 0 2px #a49bff"><b style="background:#c5bbff;color:#483588">EM</b><span>Emma Miller</span></div><div><b style="background:#a5e3d6;color:#22534f">HL</b><span>Bạn</span></div></div>
+</div>
+<div class="flex bar">Micro　 ·　 Camera　 ·　 Chia sẻ　 ·　 <span style="background:#bc3947;padding:10px 16px;border-radius:9px">Rời họp</span></div>
+<div id="float">
+<div id="grip"><span style="color:#b6aaff;font-size:20px">⠿</span><b>EN → VI</b><span style="margin-right:auto">● Trực tiếp</span><button onclick="toggleOriginal(this)">Ẩn gốc</button><button aria-label="Giảm chữ" onclick="zoomText(-2)">A−</button><button aria-label="Tăng chữ" onclick="zoomText(2)">A+</button><button aria-label="Mở cửa sổ chính" onclick="switchScreen(false)">↗</button></div>
+<div class="caption" id="captions">
+<div class="previous"><div class="original">今週の進捗はいかがですか？</div>Tuần này công việc tiến triển thế nào rồi?</div>
+<div class="previous" style="color:#93e1d3"><div class="original">Tôi đã hoàn thành phần đăng nhập.</div>ログイン機能が完成しました。</div>
+<div class="original">Can we test it this afternoon?</div>Chiều nay mình kiểm thử được không?
+</div></div></div>
+<div class="note">Kéo thanh trên cùng để di chuyển cửa sổ nổi. Đây là cuộc họp mô phỏng trong trình duyệt.</div>
+</div>
+<div id="full" hidden><header><b>Meeting Trans · Xếp dọc</b><button class="active" onclick="switchScreen(true)">Mở cửa sổ nổi ↙</button></header><main>
+<aside>
+<div class="logo"><span class="wave"><i style="height:11px"></i><i style="height:25px"></i><i style="height:18px"></i><i style="height:30px"></i><i style="height:13px"></i></span>Meeting Trans</div>
+<button class="on" onclick="showMeeting(0)">●　Đang họp</button>
+<label>LỊCH SỬ</label>
+<button onclick="showMeeting(1)">Kế hoạch phát hành<small>Hôm qua · 24 phút</small></button>
+<button onclick="showMeeting(2)">Đánh giá giao diện<small>28 thg 12 · 18 phút</small></button>
+<label style="margin-top:auto;padding-top:28px">NGUỒN ÂM THANH</label>
+<select aria-label="Nguồn âm thanh" onchange="render()" id="source"><option>Teams Web + mic</option><option>Teams Desktop + mic</option><option>Họp trực tiếp</option></select>
+</aside>
+<section>
+<div class="top flex"><div><h1 id="title"></h1><div class="sub" id="sub"></div></div><span id="status"></span></div>
+<div id="lines"></div>
+<footer id="live"><div class="flex">Dịch lời tôi sang<select id="target" onchange="render()"><option>Tự động</option><option>Tiếng Nhật</option><option>Tiếng Anh</option></select></div><button id="pause" onclick="paused=!paused;render()">Ⅱ　Tạm dừng</button></footer>
+<footer id="history" hidden><span id="hint">Chọn một câu để nghe giọng đọc mẫu</span><button onclick="showMeeting(0)">Trở lại cuộc họp ↗</button></footer>
+</section></main>
+<div class="note">Bản xem thử · Hội thoại minh họa · Micro và ghi âm đang tắt</div>
+<script>
+const el=id=>document.getElementById(id)
+const titles=['Họp tiến độ dự án','Kế hoạch phát hành','Đánh giá giao diện']
+const meetings=[
+[['08:12','JA','今週の進捗はいかがですか？','Tuần này công việc tiến triển thế nào rồi?'],
+['08:19','VI','Tôi đã hoàn thành phần đăng nhập.','ログイン機能の実装が完了しました。','I’ve finished implementing sign-in.'],
+['08:26','EN','Can we test it this afternoon?','Chiều nay mình kiểm thử được không?'],
+['08:32','VI','Được, tôi sẽ gửi bản thử lúc hai giờ.','はい、午後2時にテスト版を送ります。','Yes, I’ll send the test build at 2 PM.']],
+[['02:10','EN','When can we release the update?','Khi nào mình có thể phát hành bản cập nhật?'],['02:16','VI','Sáng thứ Sáu được đấy.','金曜日の朝がいいですね。','Friday morning works.'],['02:21','JA','では、金曜日にしましょう。','Vậy chốt thứ Sáu nhé.']],
+[['01:12','JA','文字をもう少し大きくできますか？','Có thể tăng cỡ chữ thêm chút nữa không?'],['01:18','VI','Tôi sẽ chỉnh lại ngay.','すぐに修正します。','I’ll adjust it right away.'],['01:24','EN','That’s much easier to read.','Như vậy dễ đọc hơn nhiều.']]]
+let current=0,paused=false,playing=-1
+function layout(button,columns){
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b===button))
+ el('lines').classList.toggle('cols',columns)
+}
+function showMeeting(index){
+ speechSynthesis.cancel()
+ playing=-1
+ current=index
+ render()
+}
+function render(){
+ const live=current===0
+ document.querySelectorAll('aside button').forEach((b,i)=>b.classList.toggle('on',i===current))
+ el('title').textContent=titles[current]
+ el('sub').textContent=live?'Tự nhận diện · Nhật, Anh, Việt':'Bản ghi và lời dịch · Lưu trên máy'
+ el('status').textContent=live?(paused?'Ⅱ  Đã tạm dừng':'●  REC　08:35'):['','24:00','18:00'][current]
+ el('status').style.background=live?'':'#eeeef6'
+ el('live').style.display=live?'flex':'none'
+ el('history').style.display=live?'none':'flex'
+ el('pause').textContent=paused?'▶　Tiếp tục':'Ⅱ　Tạm dừng'
+ let last='JA'
+ el('lines').innerHTML=meetings[current].map(([time,lang,text,translation,english],i)=>{
+  const mine=lang==='VI'
+  if(!mine) last=lang
+  const dest=mine?((live && ['','JA','EN'][el('target').selectedIndex])||last):'VI'
+  const draft=live && i===3 && !paused
+  const source=live && el('source').selectedIndex===2?'Micro':mine?'Bạn':'Teams'
+  return '<article class="'+[mine?'mine':'',draft?'draft':'',playing===i?'playing':''].join(' ')+'"><div class="meta"><span class="lang">'+lang+' → '+dest+'</span>'+source+'<time>'+time+'</time>'+
+   (live?(draft?'<em>●　Đang dịch tạm</em>':''):'<button class="play" onclick="playLine('+i+')">'+(playing===i?'■ Dừng':'▶ Nghe lại')+'</button>')+
+   '</div><div class="sentence"><span>'+text+'</span><strong>'+(dest==='EN'?english:translation)+(draft?' …':'')+'</strong></div></article>'
+ }).join('')
+}
+function playLine(i){
+ speechSynthesis.cancel()
+ playing=playing===i?-1:i
+ render()
+ if(playing<0)return
+ const [,lang,text]=meetings[current][i]
+ const voice=new SpeechSynthesisUtterance(text)
+ voice.lang={JA:'ja-JP',EN:'en-US',VI:'vi-VN'}[lang]
+ voice.onend=voice.onerror=()=>{if(playing===i){playing=-1;render()}}
+ speechSynthesis.speak(voice)
+}
+render()
+</script></div><script>
+const box=el('float'),room=el('room'),grip=el('grip')
+function place(x,y){
+ box.style.left=Math.max(0,Math.min(x,room.clientWidth-box.offsetWidth))+'px'
+ box.style.top=Math.max(0,Math.min(y,room.clientHeight-box.offsetHeight))+'px'
+}
+function constrain(){place(box.offsetLeft,box.offsetTop)}
+function positionFloat(panel){
+ box.classList.toggle('panel',panel)
+ document.querySelectorAll('#preview nav button').forEach((b,i)=>b.classList.toggle('active',Boolean(i)===panel))
+ place(panel?room.clientWidth-box.offsetWidth-20:(room.clientWidth-box.offsetWidth)/2,panel?70:room.clientHeight-box.offsetHeight-78)
+}
+function switchScreen(floating){
+ el('full').hidden=floating
+ el('preview').hidden=!floating
+ if(floating)constrain()
+}
+function toggleOriginal(button){
+ button.textContent=box.classList.toggle('hideOriginal')?'Hiện gốc':'Ẩn gốc'
+ constrain()
+}
+function zoomText(delta){
+ const captions=el('captions')
+ captions.style.fontSize=Math.min(30,Math.max(16,parseFloat(getComputedStyle(captions).fontSize)+delta))+'px'
+ constrain()
+}
+let dx,dy
+grip.onpointerdown=e=>{
+ if(e.target.closest('button'))return
+ grip.setPointerCapture(e.pointerId)
+ dx=e.clientX-box.offsetLeft
+ dy=e.clientY-box.offsetTop
+}
+grip.onpointermove=e=>{
+ if(grip.hasPointerCapture(e.pointerId))place(e.clientX-dx,e.clientY-dy)
+}
+window.addEventListener('resize',constrain)
+positionFloat(false)
+</script></html>
