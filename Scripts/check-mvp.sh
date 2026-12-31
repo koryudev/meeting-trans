@@ -7,7 +7,9 @@ if [[ ! -s "$tiny/module/tinyasr.h" || ! -s "$tiny/module/tinylid.h" || ! -s "$t
       ! -s "$tiny/upstream/target/release/libtinyasr.a" ||
       ! -s "$resources/ja.tzf" || ! -s "$resources/en-es-it-pt.tzf" || ! -s "$resources/vi.tzf" || ! -s "$resources/zh.tzf" || ! -s "$resources/ko.tzf" ||
       ! -s "$resources/silero_vad.onnx" || ! -s "$resources/tinylid.bin" ]]; then
-    ./Scripts/build.sh
+    export MEETING_APP_PATH="build/test-bundle/Meeting Trans.app"
+    MEETING_BUNDLED_SPEECH=1 ./Scripts/build.sh
+    resources="$MEETING_APP_PATH/Contents/Resources/TinyASR"
 fi
 if [[ ! -s build/tones/ja.wav || ! -s build/tones/en.wav || ! -s build/tones/vi.wav || ! -s build/tones/zh.wav || ! -s build/tones/ko.wav ]]; then
     ./Scripts/speech-fixtures.sh

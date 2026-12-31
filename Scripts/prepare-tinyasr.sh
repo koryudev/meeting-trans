@@ -14,19 +14,10 @@ fetch_model() {
         rm "$root/models/$pack.gz"
     fi
 }
-fetch_model ja.tzf & ja_pid=$!
-fetch_model en-es-it-pt.tzf & en_pid=$!
-fetch_model vi.tzf & vi_pid=$!
-fetch_model zh.tzf & zh_pid=$!
-fetch_model ko.tzf & ko_pid=$!
-fetch_model silero_vad.onnx & vad_pid=$!
-fetch_model tinylid.bin & lid_pid=$!
 python3 Scripts/fetch-tinyasr-source.py "$revision" "$root/upstream"
 cargo build --manifest-path "$root/upstream/Cargo.toml" --release --offline --features c-api
-wait "$ja_pid"
-wait "$en_pid"
-wait "$vi_pid"
-wait "$zh_pid"
-wait "$ko_pid"
-wait "$vad_pid"
-wait "$lid_pid"
+if [[ "${MEETING_BUNDLED_SPEECH:-0}" == 1 ]]; then
+    for name in ja.tzf en-es-it-pt.tzf vi.tzf zh.tzf ko.tzf silero_vad.onnx tinylid.bin; do
+        fetch_model "$name"
+    done
+fi

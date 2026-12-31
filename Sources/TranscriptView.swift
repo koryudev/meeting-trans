@@ -363,7 +363,10 @@ struct TranscriptCorrectionActions: View {
     let segmentID: UUID
 
     var body: some View {
-        ForEach(MeetingLanguage.allCases) { language in
+        if model.activeMeeting == nil {
+            Button(ui("Download languages…", "Tải ngôn ngữ…")) { model.showingSpeechModels = true }
+        }
+        ForEach(model.enabledSpeech) { language in
             Button(language.label) {
                 edits.run(meetingID: meetingID) {
                     _ = try await model.correctTranscript(meeting: meetingID, segment: segmentID, language: language)

@@ -7,9 +7,8 @@ if ! command -v cargo >/dev/null && [[ -x build/toolchain/cargo/bin/cargo ]]; th
     export PATH="$CARGO_HOME/bin:$PATH"
 fi
 tiny="$PWD/build/tinyasr"
-if [[ ! -s "$tiny/upstream/target/release/libtinyasr.a" || ! -s "$tiny/models/ja.tzf" ||
-      ! -s "$tiny/models/en-es-it-pt.tzf" || ! -s "$tiny/models/vi.tzf" || ! -s "$tiny/models/zh.tzf" || ! -s "$tiny/models/ko.tzf" || ! -s "$tiny/models/silero_vad.onnx" ||
-      ! -s "$tiny/models/tinylid.bin" ]]; then
+export MEETING_EXTERNAL_HYMT="${MEETING_EXTERNAL_HYMT:-1}"
+if [[ ! -s "$tiny/upstream/target/release/libtinyasr.a" || "${MEETING_BUNDLED_SPEECH:-0}" == 1 ]]; then
     ./Scripts/prepare-tinyasr.sh
 fi
 if [[ ! -s build/tones/ja.wav || ! -s build/tones/en.wav || ! -s build/tones/vi.wav || ! -s build/tones/zh.wav || ! -s build/tones/ko.wav ]]; then
@@ -18,8 +17,14 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/TinyASR" "$tiny/module"
 cp "$tiny/upstream/include/tinyasr.h" "$tiny/upstream/include/tinylid.h" "$tiny/module/"
 printf 'module CTinyASR { header "tinyasr.h" header "tinylid.h" export * }\n' > "$tiny/module/module.modulemap"
-cp "$tiny/upstream/LICENSE" "$tiny/models/"{ja.tzf,en-es-it-pt.tzf,vi.tzf,zh.tzf,ko.tzf,silero_vad.onnx,tinylid.bin} \
-    "$app/Contents/Resources/TinyASR/"
+cp Resources/SpeechCatalog.json "$app/Contents/Resources/"
+cp "$tiny/upstream/LICENSE" "$app/Contents/Resources/TinyASR/"
+if [[ "${MEETING_BUNDLED_SPEECH:-0}" == 1 ]]; then
+    cp "$tiny/models/"{ja.tzf,en-es-it-pt.tzf,vi.tzf,zh.tzf,ko.tzf,silero_vad.onnx,tinylid.bin} "$app/Contents/Resources/TinyASR/"
+else
+    rm -f "$app/Contents/Resources/TinyASR/"{ja.tzf,en-es-it-pt.tzf,vi.tzf,zh.tzf,ko.tzf,silero_vad.onnx,tinylid.bin}
+    rm -f "$app/Contents/Resources/Gipformer/"{tokens.txt,encoder.onnx,decoder.onnx,joiner.onnx}
+fi
 iconset="$(mktemp -d "$PWD/build/icon.XXXXXX")"
 trap 'rm -rf "$iconset"' EXIT
 mkdir "$iconset/MeetingTrans.iconset"

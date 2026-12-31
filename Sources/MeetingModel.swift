@@ -174,7 +174,20 @@ final class MeetingModel: ObservableObject {
     private let store: MeetingStore
     private let translator: CloudTranslator
     private let defaults: UserDefaults
-    private let modelDirectory: URL?
+    let modelDirectory: URL?
+    @Published var showingSpeechModels = false
+    @Published private(set) var enabledSpeech: [MeetingLanguage] = []
+
+    func refreshSpeech() {
+        guard let modelDirectory else { return }
+        enabledSpeech = SpeechCatalog.shared.active(in: modelDirectory)
+        for source in AudioSource.allCases {
+            if let lang = sourceLanguage(source).fixedLanguage, !enabledSpeech.contains(lang) {
+                if source == .microphone { microphoneLanguage = .automatic } else { language = .automatic }
+            }
+        }
+    }
+
     private let now: () -> Double
     private let sleepNotifications: NotificationCenter
     private let makeArchive: ArchiveFactory?
@@ -256,7 +269,7 @@ final class MeetingModel: ObservableObject {
          initialProvider: TranslationProvider = .off,
          hyMTInstalled: Bool = HYModel.installed,
          playbackAudio: (any MeetingPlaybackRendering)? = nil,
-         modelDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("TinyASR", isDirectory: true),
+         modelDirectory: URL? = SpeechCatalog.directory,
          now: @escaping () -> Double = AudioHostClock.now,
          sleepNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
          makeArchive: ArchiveFactory? = nil,
@@ -284,6 +297,7 @@ final class MeetingModel: ObservableObject {
         if let index = arguments.firstIndex(of: "--meeting-mode"), arguments.indices.contains(index + 1),
            let requested = InputMode(rawValue: arguments[index + 1]) { mode = requested }
         configPath = defaults.string(forKey: "translationConfigurationPath")
+        refreshSpeech()
     }
 
     func loadHistory() async {
@@ -345,6 +359,8 @@ final class MeetingModel: ObservableObject {
 
     func start(capture: any MeetingCapture) async {
         guard phase == .idle, !isBusy, !isBeginning, !isShuttingDown, activeMeeting == nil else { return }
+        refreshSpeech()
+        guard !enabledSpeech.isEmpty else { showingSpeechModels = true; return }
         let mode = self.mode
         capture.setMode(mode)
         guard capture.canStart(mode) else { return }
@@ -689,10 +705,7 @@ final class MeetingModel: ObservableObject {
     }
 
     nonisolated static func loadTranscriptModels() async throws -> TranscriptModels {
-        guard let resources = Bundle.main.resourceURL else {
-            throw CaptureIssue(ui("TinyASR model not found in the app.", "Không tìm thấy model TinyASR trong app."))
-        }
-        let directory = resources.appendingPathComponent("TinyASR", isDirectory: true)
+        let directory = SpeechCatalog.directory
         return try await Task.detached(priority: .userInitiated) {
             try TranscriptModels(mode: .automatic, directory: directory)
         }.value

@@ -589,10 +589,9 @@ private struct FloatingContents: View {
                 get: { model.replyOverride }, set: model.setReplyOverride
             )) {
                 Text(auto).tag(nil as MeetingLanguage?)
-                Text(ui("Japanese", "Tiếng Nhật")).tag(Optional(MeetingLanguage.japanese))
-                Text(MeetingLanguage.chinese.label).tag(Optional(MeetingLanguage.chinese))
-                Text(MeetingLanguage.korean.label).tag(Optional(MeetingLanguage.korean))
-                Text(ui("English", "Tiếng Anh")).tag(Optional(MeetingLanguage.english))
+                ForEach(MeetingLanguage.replyTargets) { language in
+                    Text(language.label).tag(Optional(language))
+                }
             }
             .disabled(model.activeMeeting == nil)
             if meeting?.mode.needsAppAudio == true {
@@ -600,10 +599,9 @@ private struct FloatingContents: View {
             }
             if let meeting, model.needsFirstReplyTarget(in: meeting) {
                 Menu(ui("Choose a language for pending Vietnamese replies", "Chọn đích cho lời Việt đang chờ")) {
-                    Button(ui("Japanese", "Tiếng Nhật")) { model.chooseFirstReplyTarget(.japanese, meetingID: meeting.id) }
-                    Button(MeetingLanguage.chinese.label) { model.chooseFirstReplyTarget(.chinese, meetingID: meeting.id) }
-                    Button(MeetingLanguage.korean.label) { model.chooseFirstReplyTarget(.korean, meetingID: meeting.id) }
-                    Button(ui("English", "Tiếng Anh")) { model.chooseFirstReplyTarget(.english, meetingID: meeting.id) }
+                    ForEach(MeetingLanguage.replyTargets) { language in
+                        Button(language.label) { model.chooseFirstReplyTarget(language, meetingID: meeting.id) }
+                    }
                 }
             }
             if let meeting {

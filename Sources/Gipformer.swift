@@ -26,16 +26,21 @@ final class Gipformer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "meeting-trans.gipformer", qos: .userInitiated)
     private let capacity = DispatchSemaphore(value: 3) // mic, desktop, recovery
     private let executable: URL
+    private let weights: URL
     // Worker and retry time are confined to queue.
     private var worker: Worker?
     private var retryAfter = DispatchTime.now()
 
     static func bundled() -> Gipformer? {
         guard let root = Bundle.main.resourceURL else { return nil }
-        return Gipformer(directory: root.appendingPathComponent("Gipformer"))
+        let folder = root.appending(path: "Gipformer")
+        let weights = SpeechCatalog.shared.missing(.gipformer, in: folder).isEmpty ? folder : SpeechCatalog.storage
+        guard SpeechCatalog.shared.missing(.gipformer, in: weights).isEmpty else { return nil }
+        return Gipformer(directory: folder, weights: weights)
     }
 
-    init?(directory: URL) {
+    init?(directory: URL, weights: URL? = nil) {
+        self.weights = weights ?? directory
         executable = directory.appendingPathComponent("meeting-gipformer")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
     }
@@ -46,7 +51,7 @@ final class Gipformer: @unchecked Sendable {
 
     private func startIfNeeded() {
         guard worker == nil, DispatchTime.now() >= retryAfter else { return }
-        do { worker = try Worker(executable: executable) }
+        do { worker = try Worker(executable: executable, weights: weights) }
         catch { retryAfter = .now() + .seconds(30) }
     }
 
@@ -75,7 +80,8 @@ final class Gipformer: @unchecked Sendable {
         let input = Pipe()
         let output = Pipe()
 
-        init(executable: URL) throws {
+        init(executable: URL, weights: URL) throws {
+            process.arguments = [weights.path]
             process.executableURL = executable
             process.environment = [:] // always load the bundled ONNX Runtime
             process.standardInput = input

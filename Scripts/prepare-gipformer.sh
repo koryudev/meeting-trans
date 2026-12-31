@@ -23,10 +23,12 @@ fetch_verified() {
 
 fetch_verified engine.tar.gz "https://codeload.github.com/bkai-research/bkai-gipformer-rs/tar.gz/$engine" 932afd3a301eda5c60ee9aa076f4a22f5741f3760f25950c493bd5a4a16d43b7
 fetch_verified ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.28.2/onnxruntime-osx-arm64-1.28.2.tgz c4fceacfc53765d0869dc9180c31ec91054d149017a99d1e80ffe28dc79596de
-fetch_verified onnx-int8/tokens.txt "$model_url/tokens.txt" f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15
-fetch_verified onnx-int8/encoder.onnx "$model_url/encoder.onnx" 1b496ddb5e9a6b25b05820c567a75e54067988fd3925b6fbe69cd94d042ffa29
-fetch_verified onnx-int8/decoder.onnx "$model_url/decoder.onnx" ecd49517e26990ed6160a9963d1d86b383b8cf7afc754b6af06e838c1621ee63
-fetch_verified onnx-int8/joiner.onnx "$model_url/joiner.onnx" b513b1c6737d8f311cf7eb4b656dc16ee5ea1d1289e054540486e8b3906de0e4
+if [[ "${MEETING_BUNDLED_SPEECH:-0}" == 1 ]]; then
+    fetch_verified onnx-int8/tokens.txt "$model_url/tokens.txt" f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15
+    fetch_verified onnx-int8/encoder.onnx "$model_url/encoder.onnx" 1b496ddb5e9a6b25b05820c567a75e54067988fd3925b6fbe69cd94d042ffa29
+    fetch_verified onnx-int8/decoder.onnx "$model_url/decoder.onnx" ecd49517e26990ed6160a9963d1d86b383b8cf7afc754b6af06e838c1621ee63
+    fetch_verified onnx-int8/joiner.onnx "$model_url/joiner.onnx" b513b1c6737d8f311cf7eb4b656dc16ee5ea1d1289e054540486e8b3906de0e4
+fi
 
 mkdir "$tmp/src"
 tar xzf "$cache/engine.tar.gz" -C "$tmp/src" --strip-components=1
@@ -37,7 +39,9 @@ cargo build --locked --release --manifest-path "$tmp/src/Cargo.toml" -p gipforme
 cp "$cache/target/release/meeting-gipformer" "$tmp/meeting-gipformer"
 codesign --force --sign - "$tmp/meeting-gipformer"
 mv -f "$tmp/meeting-gipformer" "$dest/"
-cp "$cache/onnx-int8/"{tokens.txt,encoder.onnx,decoder.onnx,joiner.onnx} "$dest/"
+if [[ "${MEETING_BUNDLED_SPEECH:-0}" == 1 ]]; then
+    cp "$cache/onnx-int8/"{tokens.txt,encoder.onnx,decoder.onnx,joiner.onnx} "$dest/"
+fi
 cp "$tmp/src/"{LICENSE,NOTICE} "$dest/"
 cat >> "$dest/NOTICE" <<EOF
 

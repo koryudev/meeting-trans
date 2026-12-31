@@ -97,10 +97,11 @@ struct ReplyComposer: View {
                         HStack(spacing: 8) {
                             Text(ui("Translate to which language?", "Dịch sang ngôn ngữ nào?"))
                             Spacer(minLength: 0)
-                            Button(ui("Japanese", "Nhật")) { translate(to: .japanese) }
-                            Button("ZH") { translate(to: .chinese) }
-                            Button("KO") { translate(to: .korean) }
-                            Button(ui("English", "Anh")) { translate(to: .english) }
+                            Menu(ui("Choose language", "Chọn ngôn ngữ")) {
+                                ForEach(MeetingLanguage.replyTargets) { language in
+                                    Button(language.label) { translate(to: language) }
+                                }
+                            }.fixedSize()
                         }
                         .font(.caption)
                     }
@@ -160,10 +161,9 @@ struct ReplyComposer: View {
     private var targetMenu: some View {
         Menu {
             Button(ui("Auto", "Tự động")) { chooseOverride(nil) }
-            Button(ui("Japanese", "Tiếng Nhật")) { chooseOverride(.japanese) }
-            Button(MeetingLanguage.chinese.label) { chooseOverride(.chinese) }
-            Button(MeetingLanguage.korean.label) { chooseOverride(.korean) }
-            Button(ui("English", "Tiếng Anh")) { chooseOverride(.english) }
+            ForEach(MeetingLanguage.replyTargets) { language in
+                Button(language.label) { chooseOverride(language) }
+            }
         } label: {
             Text("VI → \(targetLabel)")
                 .lineLimit(1)

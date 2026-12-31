@@ -2,12 +2,12 @@
 
 <h1 align="center">Meeting Trans</h1>
 
-<p align="center"><b>Follow Japanese and English meetings in Vietnamese.</b><br>
-Live captions, replies and replay on your Mac. Works offline by default.</p>
+<p align="center"><b>Live meeting captions in 34 languages.</b><br>
+Download just the speech languages you use. Transcribe offline on macOS and Windows.</p>
 
 ![A question in Japanese, an answer in English, a Vietnamese reply and a recording you can replay.](docs/demo.gif)
 
-<p align="center"><a href="docs/demo.mp4">Watch the 14-second demo</a> · <a href="https://github.com/koryudev/meeting-trans/releases/download/v0.4.0/Meeting-Trans-0.4.0-Windows-x64.zip">Windows x64 ZIP</a> · <a href="Windows/README.md">Windows guide</a> · <a href="README.vi.md">Hướng dẫn tiếng Việt</a></p>
+<p align="center"><a href="docs/demo.mp4">Watch the 14-second demo</a> · <a href="https://github.com/koryudev/meeting-trans/releases/download/v0.4.1/Meeting-Trans-0.4.1-Windows-x64.zip">Windows x64 ZIP</a> · <a href="Windows/README.md">Windows guide</a> · <a href="README.vi.md">Hướng dẫn tiếng Việt</a></p>
 
 Someone asks in Japanese if Friday still works for the release. A teammate answers in English. You want to check exactly what they said before you reply.
 
@@ -17,11 +17,17 @@ Meeting Trans keeps the original words above each Vietnamese translation. Type y
 
 [Download for Apple Silicon](https://github.com/koryudev/meeting-trans/releases/latest) · macOS 15 or later
 
-Open the DMG and drag Meeting Trans to Applications. The app is ad-hoc signed and has not been notarized by Apple. You can start transcribing immediately. For offline translation, open the translator picker and hover over the download icon for details. Click **Download HY-MT** for a one-time 1.13 GB download from Tencent on Hugging Face. Review the [model terms](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) before downloading. Tencent is not affiliated with or endorsing this independent project.
+Open the DMG and drag Meeting Trans to Applications. The app is ad-hoc signed and has not been notarized by Apple.
+
+1. Open **New meeting → Download languages**. Search by language name or code. Click **Download** next to each language you want. The size includes any missing shared files. A first Vietnamese download is about 42.6 MB.
+2. For a language that shares a downloaded pack, click **Enable** to reuse it. Click **Enabled** to disable a language and keep its files. **Auto** uses only enabled languages and skips detection when only one is enabled.
+3. Click **Done**. Choose the spoken language for each input, then click **Start**. Opening the app, starting a meeting and choosing translation targets never trigger a model download.
+
+For offline translation, open the translator picker and hover over the download icon for details. Click **Download HY-MT** for a one-time 1.13 GB download from Tencent on Hugging Face. Review the [model terms](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) before downloading. Tencent is not affiliated with or endorsing this independent project.
 
 ### Build from source
 
-You need Xcode Command Line Tools, Python 3 and a recent Rust toolchain with Cargo. Set `MEETING_EXTERNAL_HYMT=1` with a fresh app path to build without bundled translation weights.
+You need Xcode Command Line Tools, Python 3 and a recent Rust toolchain with Cargo. The default build excludes speech and translation weights.
 
 ```sh
 git clone https://github.com/koryudev/meeting-trans.git
@@ -30,15 +36,15 @@ cd meeting-trans
 open "build/Meeting Trans.app"
 ```
 
-The first build downloads the speech models, the 1.13 GB translation model and its runtime. Once built, you can disconnect from the internet. No API key is needed for local translation.
+The first build downloads runtime dependencies. Once you download the speech languages and optional translator in the app, you can use them offline. No API key is needed for local translation.
 
-The macOS build includes the [BKAI Gipformer INT8 model](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs) and [Rust engine](https://github.com/bkai-research/bkai-gipformer-rs) under CC BY-NC 4.0 for research and non-commercial use only. The model is based on GipFormer 1.5 by G-Group AI Lab. See `Contents/Resources/Gipformer/NOTICE` for attribution. To omit both, use `MEETING_GIPFORMER=0` and a fresh `MEETING_APP_PATH` when building.
+Enable Vietnamese to see the optional [BKAI Gipformer INT8 model](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs). The model and bundled [Rust engine](https://github.com/bkai-research/bkai-gipformer-rs) use CC BY-NC 4.0 for research and non-commercial use only. The model is based on GipFormer 1.5 by G-Group AI Lab. See `Contents/Resources/Gipformer/NOTICE` for attribution. To omit both, use `MEETING_GIPFORMER=0` and a fresh `MEETING_APP_PATH` when building.
 
 To try a sentence without opening the microphone, select a translation provider and click **Translate a sample**.
 
 ## During a call
 
-Meeting Trans v0.4.0 on macOS defaults to English. Use the globe in the sidebar to switch to Vietnamese. Open **Auto → EN + VI** and set **Source language** independently for the selected app or system audio and your microphone. Each defaults to Auto. For example, **EN/VI** means English from the app and Vietnamese from the mic. Use **Translate to** to select any combination of English, Vietnamese, Japanese, Chinese and Korean.
+Meeting Trans v0.4.1 on macOS defaults to English. Use the globe in the sidebar to switch to Vietnamese. Open **Auto → EN + VI** and set **Source language** independently for the selected app or system audio and your microphone. Each defaults to Auto. For example, **EN/VI** means English from the app and Vietnamese from the mic. Use **Translate to** to choose one or more targets, including **More languages**. Translation targets do not require a speech pack.
 
 | Audio source | What gets recorded |
 | --- | --- |
@@ -54,13 +60,13 @@ Under **Source language**, set the app or system audio and the microphone indepe
 
 **Mic filter** reduces microphone noise before recording and transcription. App and system audio stay unfiltered. If a selected app closes, Meeting Trans never switches to system audio automatically.
 
-For Vietnamese speech, TinyASR shows live words while Gipformer processes the same audio locally. Each input gets one final line, preferring Gipformer when available. Its output is lowercase without punctuation. If it times out or returns no words, the app keeps TinyASR's text. This applies when you select **VI** or when Auto detects Vietnamese.
+For Vietnamese speech, TinyASR shows live words. If installed, Gipformer processes the same audio locally. Each input gets one final line, preferring Gipformer when available. Its output is lowercase without punctuation. If it times out or returns no words, the app keeps TinyASR's text. This applies when you select **VI** or when Auto detects Vietnamese.
 
 **Mở nổi** hides the main window and puts the captions above your meeting window. Scroll up in **Chat** to reread a line. If you switch to **Strip** and back, the conversation keeps your place as new captions arrive. Use the down arrow or **Back to live** to catch up.
 
 <p align="center"><img src="docs/subtitles.png" width="680" alt="A Vietnamese sentence translated into English in the floating subtitle strip."></p>
 
-In **Draft reply**, press **Enter** or click the translate icon at the right of the editor to translate your draft. The app uses the last language you heard from the other side. You can also pick Japanese, English, Chinese or Korean yourself. Right-click the editor and select **Clear draft and translation** to discard both. You decide what to send. Spoken replies are recorded like any other speech.
+In **Draft reply**, press **Enter** or click the translate icon at the right of the editor to translate your draft. The app uses the last language you heard from the other side. You can also pick the reply language yourself. Right-click the editor and select **Clear draft and translation** to discard both. You decide what to send. Spoken replies are recorded like any other speech.
 
 Click **Export TXT** at the top of a live meeting or a meeting in **History**. Choose a location and click **Save**. The UTF-8 file includes timestamps, audio sources, original text and available translations. Uncheck **Include translations** to save only the original text. During a meeting, the export includes lines finalized at the time you clicked **Export TXT**. Draft replies and audio stay out of the file.
 

@@ -122,16 +122,23 @@ private extension MeetingLanguageMode {
 }
 
 extension MeetingModel {
+    func sourceCode(_ source: AudioSource) -> String {
+        let mode = sourceLanguage(source)
+        if mode == .automatic, enabledSpeech.count == 1 { return enabledSpeech[0].rawValue.uppercased() }
+        return mode.code
+    }
+
     var sourceSummary: String {
-        guard mode.needsAppAudio, language != microphoneLanguage else { return recognitionMode.code }
-        return "\(language.code)/\(microphoneLanguage.code)"
+        let mic = sourceCode(.microphone)
+        let desktop = sourceCode(.desktop)
+        return mode.needsAppAudio && desktop != mic ? "\(desktop)/\(mic)" : mic
     }
 
     func sourceDescription(appName: String? = nil) -> String {
-        let mic = ui("Mic", "Micro") + " · " + microphoneLanguage.code
+        let mic = ui("Mic", "Micro") + " · " + sourceCode(.microphone)
         guard mode.needsAppAudio else { return mic }
         let title = appName ?? inputTitle(.desktop)
-        return title + " · " + language.code + "    " + mic
+        return title + " · " + sourceCode(.desktop) + "    " + mic
     }
 
     func inputTitle(_ source: AudioSource) -> String {
@@ -167,8 +174,9 @@ private struct SourceLanguagePicker: View {
         let selection = Binding(get: { model.sourceLanguage(source) },
                                 set: { model.selectLanguage($0, on: source) })
         let picker = Picker(title, selection: selection) {
-            ForEach([MeetingLanguageMode.automatic, .english, .vietnamese, .japanese, .chinese, .korean]) { mode in
-                Text(compact && mode != .automatic ? mode.label : mode.code).tag(mode)
+            Text(MeetingLanguageMode.automatic.label).tag(MeetingLanguageMode.automatic)
+            ForEach(model.enabledSpeech) { language in
+                Text(language.label).tag(MeetingLanguageMode(rawValue: language.rawValue)!)
             }
         }
         if compact {
@@ -179,7 +187,7 @@ private struct SourceLanguagePicker: View {
             VStack(alignment: .leading, spacing: 4) {
                 Label(title, systemImage: source == .microphone ? "mic" : "macwindow")
                     .font(.system(size: 12)).foregroundStyle(MeetingPalette.muted)
-                picker.labelsHidden().pickerStyle(.segmented).accessibilityLabel(title)
+                picker.labelsHidden().pickerStyle(.menu).accessibilityLabel(title)
             }
         }
     }
@@ -202,7 +210,7 @@ struct CaptionLanguages: View {
             .help(model.sourceDescription())
             Text("→")
             Menu {
-                ForEach([MeetingLanguage.english, .vietnamese, .japanese, .chinese, .korean]) { language in
+                ForEach(MeetingLanguage.allCases) { language in
                     Toggle(language.label, isOn: Binding(
                         get: { model.outputs.contains(language) },
                         set: { selected in
@@ -241,10 +249,10 @@ struct CaptionPicker: View {
                 HStack(spacing: 5) {
                     if model.mode.needsAppAudio {
                         Image(systemName: model.mode == .system ? "speaker.wave.2" : "macwindow")
-                        Text(model.language.code).padding(.trailing, 4)
+                        Text(model.sourceCode(.desktop)).padding(.trailing, 4)
                     }
                     Image(systemName: "mic.fill")
-                    Text(model.microphoneLanguage.code)
+                    Text(model.sourceCode(.microphone))
                 }
                 .foregroundStyle(MeetingPalette.ink)
                 Image(systemName: "arrow.right").font(.system(size: 10, weight: .medium))
@@ -270,6 +278,14 @@ struct CaptionPicker: View {
                     SourceLanguagePicker(model: model, source: .desktop)
                 }
                 SourceLanguagePicker(model: model, source: .microphone)
+                if model.activeMeeting == nil {
+                    Button {
+                        expanded = false
+                        model.showingSpeechModels = true
+                    } label: {
+                        Label(ui("Download languages…", "Tải ngôn ngữ…"), systemImage: "arrow.down.circle")
+                    }.buttonStyle(.plain).foregroundStyle(MeetingPalette.accent)
+                }
                 Divider().padding(.vertical, 3)
                 Text(ui("Translate to", "Dịch sang")).fontWeight(.semibold)
                 HStack(spacing: 6) {
@@ -291,6 +307,14 @@ struct CaptionPicker: View {
                         .disabled(model.outputs == [lang])
                         .accessibilityLabel(lang.label)
                         .accessibilityValue(active ? ui("Selected", "Đã chọn") : ui("Not selected", "Chưa chọn"))
+                    }
+                }
+                Menu(ui("More languages…", "Ngôn ngữ khác…")) {
+                    ForEach(MeetingLanguage.allCases.filter { !choices.contains($0) }) { language in
+                        Toggle(language.label, isOn: Binding(
+                            get: { model.outputs.contains(language) },
+                            set: { on in model.selectOutputs(on ? model.outputs + [language] : model.outputs.filter { $0 != language }) }
+                        )).disabled(model.outputs == [language])
                     }
                 }
                 Button { model.selectOutputs([]) } label: {

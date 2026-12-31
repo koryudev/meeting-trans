@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="${MEETING_APP_PATH:-build/Meeting Trans.app}"
+if [[ ! -s "$app/Contents/Resources/TinyASR/vi.tzf" ]]; then
+    app="build/test-bundle/Meeting Trans.app"
+    if [[ ! -s "$app/Contents/Resources/TinyASR/vi.tzf" ]]; then
+        MEETING_BUNDLED_SPEECH=1 MEETING_APP_PATH="$app" ./Scripts/build.sh
+    fi
+fi
 tmp="$(mktemp -d "$PWD/build/mac-live.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 for name in TinyASR HYMT Gipformer; do

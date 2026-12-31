@@ -3,45 +3,88 @@ import Darwin
 import Foundation
 
 enum MeetingLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
-    case chinese = "zh"
-    case korean = "ko"
-    case japanese = "ja"
     case english = "en"
     case vietnamese = "vi"
+    case japanese = "ja"
+    case chinese = "zh"
+    case korean = "ko"
+    case arabic = "ar"
+    case bengali = "bn"
+    case burmese = "my"
+    case cantonese = "yue"
+    case czech = "cs"
+    case dutch = "nl"
+    case french = "fr"
+    case german = "de"
+    case gujarati = "gu"
+    case hebrew = "he"
+    case hindi = "hi"
+    case indonesian = "id"
+    case italian = "it"
+    case kazakh = "kk"
+    case khmer = "km"
+    case malay = "ms"
+    case marathi = "mr"
+    case mongolian = "mn"
+    case persian = "fa"
+    case polish = "pl"
+    case portuguese = "pt"
+    case russian = "ru"
+    case spanish = "es"
+    case tamil = "ta"
+    case telugu = "te"
+    case thai = "th"
+    case turkish = "tr"
+    case ukrainian = "uk"
+    case urdu = "ur"
 
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .chinese: return ui("Chinese", "Tiếng Trung")
-        case .korean: return ui("Korean", "Tiếng Hàn")
-        case .japanese: return ui("Japanese", "Tiếng Nhật")
-        case .english: return ui("English", "Tiếng Anh")
-        case .vietnamese: return ui("Vietnamese", "Tiếng Việt")
-        }
-    }
-
-    var modelFilename: String {
-        switch self {
-        case .chinese: return "zh.tzf"
-        case .korean: return "ko.tzf"
-        case .japanese: return "ja.tzf"
-        case .english: return "en-es-it-pt.tzf"
-        case .vietnamese: return "vi.tzf"
-        }
-    }
+    var metadata: SpeechCatalog.Language { SpeechCatalog.shared.languages.first { $0.code == rawValue }! }
+    var label: String { ui(metadata.name, metadata.vi) }
+    var modelFilename: String { metadata.file }
+    static var replyTargets: [MeetingLanguage] { allCases.filter { $0 != .vietnamese } }
 }
 
 enum MeetingLanguageMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case automatic = "auto"
+    case english = "en"
     case vietnamese = "vi"
+    case japanese = "ja"
     case chinese = "zh"
     case korean = "ko"
-    case japanese = "ja"
-    case english = "en"
+    case arabic = "ar"
+    case bengali = "bn"
+    case burmese = "my"
+    case cantonese = "yue"
+    case czech = "cs"
+    case dutch = "nl"
+    case french = "fr"
+    case german = "de"
+    case gujarati = "gu"
+    case hebrew = "he"
+    case hindi = "hi"
+    case indonesian = "id"
+    case italian = "it"
+    case kazakh = "kk"
+    case khmer = "km"
+    case malay = "ms"
+    case marathi = "mr"
+    case mongolian = "mn"
+    case persian = "fa"
+    case polish = "pl"
+    case portuguese = "pt"
+    case russian = "ru"
+    case spanish = "es"
+    case tamil = "ta"
+    case telugu = "te"
+    case thai = "th"
+    case turkish = "tr"
+    case ukrainian = "uk"
+    case urdu = "ur"
 
     var id: String { rawValue }
     var fixedLanguage: MeetingLanguage? { MeetingLanguage(rawValue: rawValue) }
-    var label: String { fixedLanguage?.label ?? ui("Auto (EN, VI, JA, ZH, KO)", "Tự động (EN, VI, JA, ZH, KO)") }
+    var label: String { fixedLanguage?.label ?? ui("Auto · enabled languages", "Tự động · các tiếng đã bật") }
 }
 
 enum InputMode: String, CaseIterable, Codable, Identifiable {

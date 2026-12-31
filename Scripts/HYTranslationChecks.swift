@@ -12,6 +12,7 @@ struct HYTranslationChecks {
             ("JA → VI", .vietnamese, "来週の火曜日までに、見積書を送っていただけますか？"),
             ("VI → JA", .japanese, "Tôi sẽ gửi báo cáo trước 3 giờ chiều nay."),
             ("VI → EN", .english, "Tôi sẽ sửa lỗi đăng nhập và cập nhật trước thứ Sáu."),
+            ("EN → FR", .french, "The meeting starts tomorrow at ten o'clock."),
             ("EN → VI", .vietnamese, "Could you share your screen, please?")
         ]
         for (pair, target, input) in inputs {

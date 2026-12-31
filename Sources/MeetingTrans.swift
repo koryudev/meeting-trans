@@ -368,6 +368,7 @@ private struct MainMeetingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white)
         }
+        .sheet(isPresented: $meetings.showingSpeechModels) { SpeechManager(model: meetings) }
         .alert(ui("Test translation · English → Vietnamese", "Dịch thử · Anh → Việt"), isPresented: Binding(
             get: { sampleResult != nil }, set: { if !$0 { sampleResult = nil } }
         )) { Button(ui("Close", "Đóng")) { sampleResult = nil } }
@@ -595,10 +596,11 @@ private struct MainMeetingView: View {
         if meetings.needsFirstReplyTarget {
             HStack {
                 Text(ui("Choose a language for pending Vietnamese replies", "Chọn đích cho lời Việt đang chờ"))
-                Button(ui("Japanese", "Tiếng Nhật")) { meetings.chooseFirstReplyTarget(.japanese) }
-                Button(MeetingLanguage.chinese.label) { meetings.chooseFirstReplyTarget(.chinese) }
-                Button(MeetingLanguage.korean.label) { meetings.chooseFirstReplyTarget(.korean) }
-                Button(ui("English", "Tiếng Anh")) { meetings.chooseFirstReplyTarget(.english) }
+                Menu(ui("Choose language", "Chọn ngôn ngữ")) {
+                    ForEach(MeetingLanguage.replyTargets) { language in
+                        Button(language.label) { meetings.chooseFirstReplyTarget(language) }
+                    }
+                }.fixedSize()
             }
             .font(.system(size: 13))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -643,6 +645,10 @@ private struct MainMeetingView: View {
                 .buttonStyle(MeetingButtonStyle(tone: .primary))
                 .disabled(!meetings.canControlCapture)
             } else {
+                Button { meetings.showingSpeechModels = true } label: {
+                    Label(ui("Download languages", "Tải ngôn ngữ"), systemImage: "arrow.down.circle")
+                }
+                .disabled(meetings.isBusy)
                 Button(action: start) { Label(ui("Start", "Bắt đầu"), systemImage: "play.fill") }
                     .buttonStyle(MeetingButtonStyle(tone: .primary))
                     .keyboardShortcut(.defaultAction)
@@ -670,10 +676,9 @@ private struct MainMeetingView: View {
                     get: { meetings.replyOverride }, set: meetings.setReplyOverride
                 )) {
                     Text(auto).tag(nil as MeetingLanguage?)
-                    Text(ui("Japanese", "Tiếng Nhật")).tag(Optional(MeetingLanguage.japanese))
-                    Text(MeetingLanguage.chinese.label).tag(Optional(MeetingLanguage.chinese))
-                    Text(MeetingLanguage.korean.label).tag(Optional(MeetingLanguage.korean))
-                    Text(ui("English", "Tiếng Anh")).tag(Optional(MeetingLanguage.english))
+                    ForEach(MeetingLanguage.replyTargets) { language in
+                        Text(language.label).tag(Optional(language))
+                    }
                 }
                 if meetings.mode.needsAppAudio {
                     Divider()

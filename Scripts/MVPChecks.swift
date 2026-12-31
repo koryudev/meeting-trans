@@ -120,7 +120,10 @@ struct MVPChecks {
             try await endOfUtteranceCheck(models)
             try await briefSpeechCheck(models)
             try await noisyTurnCheck(models)
+        case "speech-download":
+            try await speechDownloadCheck(store.folder)
         case "engine":
+            try await speechCatalogCheck(store)
             try await microphoneFilterCheck()
             try captureCheck()
             try captureGapCheck()
@@ -734,7 +737,7 @@ struct MVPChecks {
         model.selectLanguage(.english, on: .desktop)
         model.selectLanguage(.vietnamese, on: .microphone)
         try check(model.sourceSummary == "EN/VI", "Separate source choices")
-        let restored = MeetingModel(store: store, defaults: defaults, arguments: [])
+        let restored = MeetingModel(store: store, defaults: defaults, arguments: [], modelDirectory: resources)
         try check(restored.sourceLanguage(.desktop) == .english && restored.sourceLanguage(.microphone) == .vietnamese,
                   "Restart restores each source independently")
         await model.start(capture: capture)
@@ -1880,10 +1883,72 @@ struct MVPChecks {
         try check(turn.preview == "会議です", "Japanese preview has no added spaces")
     }
 
+    @MainActor
+    private static func speechCatalogCheck(_ store: MeetingStore) async throws {
+        let catalog = SpeechCatalog.shared
+        try check(catalog.languages.map(\.code) == MeetingLanguage.allCases.map(\.rawValue), "Shared catalog and language codes match")
+        for language in MeetingLanguage.allCases {
+            try check(MeetingLanguageMode(rawValue: language.rawValue)?.fixedLanguage == language &&
+                      catalog.files[language.modelFilename] != nil, "Complete language entry")
+        }
+        let root = store.folder.appending(path: "empty-speech")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let model = MeetingModel(store: store, arguments: [], modelDirectory: root)
+        model.selectOutputs([.german, .french])
+        let capture = FakeMeetingCapture()
+        await model.start(capture: capture)
+        try check(model.showingSpeechModels && capture.callbacks.isEmpty && model.activeMeeting == nil &&
+                  (try FileManager.default.contentsOfDirectory(atPath: root.path)).isEmpty,
+                  "A clean launch, selecting translation targets and Start must not install speech")
+        let invalid = root.appending(path: "bad.gz")
+        try Data([1, 2, 3]).write(to: invalid)
+        do {
+            try catalog.verifyAndStore(invalid, name: "vi.tzf", gzip: true, in: root)
+            throw Failure("Accepted an invalid download")
+        } catch is URLError {}
+        let old = URL(fileURLWithPath: "build/tinyasr/models")
+        for name in SpeechCatalog.core + [MeetingLanguage.english.modelFilename] {
+            try FileManager.default.copyItem(at: old.appending(path: name), to: root.appending(path: name))
+        }
+        try check(catalog.active(in: root).isEmpty, "Shared files cannot enable languages implicitly")
+        try await catalog.install(.language(.spanish), in: root)
+        try check(catalog.active(in: root) == [.spanish], "Spanish only")
+        let models = try TranscriptModels(mode: .automatic, directory: root)
+        try check(models.manualLanguage == .spanish, "Single installed language bypasses detection")
+        _ = try models.model(for: .spanish)
+        do {
+            _ = try models.model(for: .english)
+            throw Failure("Loaded an unselected language from a shared pack")
+        } catch is CaptureIssue {}
+        try await catalog.install(.language(.english), in: root)
+        try catalog.select(.spanish, enabled: false, in: root)
+        try check(catalog.active(in: root) == [.english], "Keep other users of the pack")
+        print("PASS 34 speech languages, clean start, invalid file, explicit activation and shared model reuse")
+    }
+
+    // Explicit network integration check, isolated from the user's model directory.
+    private static func speechDownloadCheck(_ root: URL) async throws {
+        let catalog = SpeechCatalog.shared
+        try await catalog.install(.language(.french), in: root)
+        try check(catalog.active(in: root) == [.french] && catalog.missing(.language(.german), in: root).isEmpty,
+                  "Download only French and reuse files for German")
+        let models = try TranscriptModels(mode: .automatic, directory: root)
+        let runner = TranscriptRunner(models: models, origin: 0)
+        for chunk in try fixtureChunks(.french, source: .microphone, pts: 0) { runner.receive(chunk) }
+        await runner.finish()
+        let batch = runner.drain()
+        if let issue = batch.issue { throw Failure(issue) }
+        let text = batch.segments.map(\.text).joined(separator: " ")
+        print("French test transcript", text)
+        try check(text.localizedCaseInsensitiveContains("réunion") && batch.segments.allSatisfy { $0.language == .french },
+                  "French audio recognized with a downloaded model")
+        print("PASS speech download, SHA-256, gzip, French inference")
+    }
+
     private static func engineCheck() async throws {
         try check(MeetingLanguage(rawValue: "vi") == .vietnamese, "Decode Vietnamese")
         let resources = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR")
-        for language in MeetingLanguage.allCases {
+        for language in [MeetingLanguage.english, .vietnamese, .chinese, .japanese, .korean] {
             let model = try TinyASRModel(language: language, directory: resources)
             let runner = TranscriptRunner(models: .manual(model), origin: 150)
             var pts = 150.0
@@ -1917,6 +1982,7 @@ struct MVPChecks {
                     try check(["alex", "tuesday"].allSatisfy { text.contains($0) }, referenceLabel)
                 case .vietnamese:
                     try check(text.contains("báo cáo"), "Vietnamese reference words")
+                default: throw Failure("No speech fixture for this language")
                 }
                 try check(segments.allSatisfy { $0.start >= 0 && $0.end >= $0.start }
                           && zip(segments, segments.dropFirst()).allSatisfy { $0.end <= $1.start },

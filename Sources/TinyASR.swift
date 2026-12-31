@@ -51,6 +51,9 @@ enum TranscriptModels: Sendable {
 
     var manualLanguage: MeetingLanguage? {
         if case .manual(let model) = self { return model.language }
+        if case .automatic(let recognizer) = self, recognizer.detector.enabled.count == 1 {
+            return recognizer.detector.enabled.first
+        }
         return nil
     }
 
@@ -59,7 +62,7 @@ enum TranscriptModels: Sendable {
         case .manual(let model) where model.language == language:
             return model
         case .automatic(let recognizer):
-            if let model = recognizer.model(for: language) { return model }
+            if let model = try recognizer.model(for: language) { return model }
         default:
             break
         }
@@ -68,10 +71,14 @@ enum TranscriptModels: Sendable {
 }
 
 final class TinySpeechDetector: @unchecked Sendable {
-    private static let candidates = MeetingLanguage.allCases.map(\.rawValue).joined(separator: ",")
+    let enabled: [MeetingLanguage]
+    private let candidates: String
     private let handle: OpaquePointer
 
     init(directory: URL) throws {
+        enabled = SpeechCatalog.shared.active(in: directory)
+        guard !enabled.isEmpty else { throw CaptureIssue(ui("Download or enable a speech language first.", "Hãy tải hoặc bật một ngôn ngữ trước.")) }
+        candidates = enabled.map(\.rawValue).joined(separator: ",")
         let data = try Data(contentsOf: directory.appendingPathComponent("tinylid.bin"))
         let vad = try Data(contentsOf: directory.appendingPathComponent("silero_vad.onnx"))
         guard let handle = data.withUnsafeBytes({
@@ -103,7 +110,7 @@ final class TinySpeechDetector: @unchecked Sendable {
         var code = [CChar](repeating: 0, count: 32)
         var probability: Float = 0
         let result = samples.withUnsafeBufferPointer {
-            tinylid_detect(handle, $0.baseAddress, $0.count, Self.candidates, &code, code.count, &probability)
+            tinylid_detect(handle, $0.baseAddress, $0.count, candidates, &code, code.count, &probability)
         }
         if result == 0 { return nil }
         guard result == 1, let language = MeetingLanguage(rawValue: String(cString: code)) else {
@@ -117,10 +124,10 @@ final class TinySpeechDetector: @unchecked Sendable {
     func detectBriefSpeech(_ samples: [Float]) -> MeetingLanguage? {
         guard let probabilities = probabilities(samples[...]) else { return nil }
         var restricted = [Float](repeating: 0, count: probabilities.count)
-        guard tinylid_restrict(handle, probabilities, Self.candidates, &restricted) == 0 else { return nil }
+        guard tinylid_restrict(handle, probabilities, candidates, &restricted) == 0 else { return nil }
         return restricted.indices.compactMap { index -> (MeetingLanguage, Float)? in
             guard let code = tinylid_language(handle, UInt32(index)),
-                  let language = MeetingLanguage(rawValue: String(cString: code)) else { return nil }
+                  let language = MeetingLanguage(rawValue: String(cString: code)), enabled.contains(language) else { return nil }
             return (language, restricted[index])
         }.max { $0.1 < $1.1 }?.0
     }
@@ -134,7 +141,7 @@ final class TinySpeechDetector: @unchecked Sendable {
               let strongest = full.max() else { return false }
         let supported = full.indices.compactMap { index -> (MeetingLanguage, Float)? in
             guard let code = tinylid_language(handle, UInt32(index)),
-                  let language = MeetingLanguage(rawValue: String(cString: code)) else { return nil }
+                  let language = MeetingLanguage(rawValue: String(cString: code)), enabled.contains(language) else { return nil }
             return (language, full[index])
         }
         guard let candidate = supported.first(where: { $0.0 == language })?.1 else { return false }
@@ -156,7 +163,7 @@ enum FinalTranscriptLanguage {
     static func agrees(_ text: String, with language: MeetingLanguage) -> Bool {
         let letters = text.lowercased().filter(\.isLetter)
         guard letters.count >= 16, Set(letters).count >= 8 else { return false }
-        if language != .japanese && language != .chinese {
+        if language != .japanese && language != .chinese && language != .cantonese {
             let words = text.lowercased().split { !$0.isLetter }
             guard Set(words).count >= 4 else { return false }
         }
@@ -168,19 +175,26 @@ enum FinalTranscriptLanguage {
     }
 }
 
-final class TinyAutomaticRecognizer: Sendable {
+final class TinyAutomaticRecognizer: @unchecked Sendable {
     fileprivate let detector: TinySpeechDetector
-    private let models: [MeetingLanguage: TinyASRModel]
+    private let directory: URL
+    private let lock = NSLock()
+    private var models: [MeetingLanguage: TinyASRModel] = [:]
 
     init(directory: URL) throws {
-        let detector = try TinySpeechDetector(directory: directory)
-        self.detector = detector
-        models = try Dictionary(uniqueKeysWithValues: MeetingLanguage.allCases.map { language in
-            (language, try TinyASRModel(language: language, directory: directory, detector: detector))
-        })
+        self.directory = directory
+        detector = try TinySpeechDetector(directory: directory)
     }
 
-    func model(for language: MeetingLanguage) -> TinyASRModel? { models[language] }
+    func model(for language: MeetingLanguage) throws -> TinyASRModel? {
+        guard detector.enabled.contains(language) else { return nil }
+        return try lock.withLock {
+            if let model = models[language] { return model }
+            let model = try TinyASRModel(language: language, directory: directory, detector: detector)
+            models[language] = model
+            return model
+        }
+    }
 }
 
 struct ASREvent: Decodable {
@@ -986,7 +1000,7 @@ final class TranscriptRunner: @unchecked Sendable {
         let range = ASRBacklog(source: segment.source, start: segment.start, end: segment.end)
         let result = try await retranscribe(chunks, in: range, language: language)
         guard !result.segments.isEmpty else { throw CaptureIssue(ui("Could not transcribe this recording again.", "Không chép lại được đoạn nói từ bản ghi.")) }
-        let text = result.segments.map(\.text).joined(separator: language == .japanese || language == .chinese ? "" : " ")
+        let text = result.segments.map(\.text).joined(separator: language == .japanese || language == .chinese || language == .cantonese ? "" : " ")
         return Segment(id: segment.id, source: segment.source, start: segment.start, end: segment.end,
                        text: text, language: language, languageConfidence: 1)
     }
