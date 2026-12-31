@@ -171,8 +171,8 @@ private enum PlaybackIssue: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unreadable: "Không đọc được một phần âm thanh. Lời thoại vẫn có thể xem."
-        case .disconnected: "Thiết bị âm thanh đã ngắt phát lại."
+        case .unreadable: ui("Some audio is unreadable. The transcript is still available.", "Không đọc được một phần âm thanh. Lời thoại vẫn có thể xem.")
+        case .disconnected: ui("Playback interrupted by audio device.", "Thiết bị âm thanh đã ngắt phát lại.")
         }
     }
 }
@@ -303,7 +303,7 @@ final class MeetingPlayback: ObservableObject {
             catalog = loaded
         } catch {
             guard request == token, !Task.isCancelled else { return }
-            notice = "Không mở được âm thanh. \(error.localizedDescription)"
+            notice = ui("Cannot open audio. \(error.localizedDescription)", "Không mở được âm thanh. \(error.localizedDescription)")
         }
     }
 
@@ -423,7 +423,7 @@ final class MeetingPlayback: ObservableObject {
                 } catch let issue as PlaybackIssue {
                     failure = issue.localizedDescription
                 } catch {
-                    failure = "Không khởi động được phát lại. \(error.localizedDescription)"
+                    failure = ui("Cannot start playback. \(error.localizedDescription)", "Không khởi động được phát lại. \(error.localizedDescription)")
                 }
                 await audio.stop()
             }

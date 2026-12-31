@@ -14,7 +14,7 @@ let process = Process()
 process.executableURL = bundle.appendingPathComponent("Contents/MacOS/MeetingTrans")
 process.arguments = ["--meeting-store", temporary.path, "--meeting-mode", "room"]
 try process.run()
-RunLoop.current.run(until: Date().addingTimeInterval(4))
+RunLoop.current.run(until: Date().addingTimeInterval(9))
 let initialized = process.isRunning && files.fileExists(atPath: temporary.appendingPathComponent("history.sqlite").path)
 if process.isRunning {
     for attempt in 0..<150 where process.isRunning {

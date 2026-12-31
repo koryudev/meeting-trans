@@ -3,6 +3,8 @@ import Darwin
 import Foundation
 
 enum MeetingLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
+    case chinese = "zh"
+    case korean = "ko"
     case japanese = "ja"
     case english = "en"
     case vietnamese = "vi"
@@ -10,14 +12,18 @@ enum MeetingLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .japanese: return "Tiếng Nhật"
-        case .english: return "Tiếng Anh"
-        case .vietnamese: return "Tiếng Việt"
+        case .chinese: return ui("Chinese", "Tiếng Trung")
+        case .korean: return ui("Korean", "Tiếng Hàn")
+        case .japanese: return ui("Japanese", "Tiếng Nhật")
+        case .english: return ui("English", "Tiếng Anh")
+        case .vietnamese: return ui("Vietnamese", "Tiếng Việt")
         }
     }
 
     var modelFilename: String {
         switch self {
+        case .chinese: return "zh.tzf"
+        case .korean: return "ko.tzf"
         case .japanese: return "ja.tzf"
         case .english: return "en-es-it-pt.tzf"
         case .vietnamese: return "vi.tzf"
@@ -28,26 +34,43 @@ enum MeetingLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
 enum MeetingLanguageMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case automatic = "auto"
     case vietnamese = "vi"
+    case chinese = "zh"
+    case korean = "ko"
     case japanese = "ja"
     case english = "en"
 
     var id: String { rawValue }
     var fixedLanguage: MeetingLanguage? { MeetingLanguage(rawValue: rawValue) }
-    var label: String { fixedLanguage?.label ?? "Tự động (Nhật / Anh / Việt)" }
+    var label: String { fixedLanguage?.label ?? ui("Auto (EN, VI, JA, ZH, KO)", "Tự động (EN, VI, JA, ZH, KO)") }
 }
 
 enum InputMode: String, CaseIterable, Codable, Identifiable {
+    case application
+    case system
+    // Keep old session metadata and command-line integrations readable.
     case brave = "brave"
     case teamsDesktop
     case room = "room"
 
     var id: String { rawValue }
+    static let selectable: [InputMode] = [.application, .system, .room]
     var needsAppAudio: Bool { self != .room }
+    var requiresAppSelection: Bool { needsAppAudio && self != .system }
+    var desktopLabel: String {
+        switch self {
+        case .system: ui("System", "Hệ thống")
+        case .brave: ui("Browser", "Trình duyệt")
+        case .teamsDesktop: "Teams"
+        default: ui("App", "Ứng dụng")
+        }
+    }
     var label: String {
         switch self {
+        case .application: ui("Application", "Ứng dụng")
+        case .system: ui("System audio", "Toàn hệ thống")
         case .brave: "Teams Web"
         case .teamsDesktop: "Teams Desktop"
-        case .room: "Họp trực tiếp"
+        case .room: ui("In person", "Họp trực tiếp")
         }
     }
 }
@@ -78,12 +101,8 @@ struct Segment: Identifiable, Codable, Sendable {
     var translationError: String?
     var revision = 0
     var outputs: [MeetingLanguage]?
-    var showSource: Bool {
-        guard let outputs, let language, translation != nil else { return true }
-        return outputs.contains(language)
-    }
-    var extraTarget: MeetingLanguage? {
-        outputs?.first { $0 != language && $0 != targetLanguage }
+    var extraTargets: [MeetingLanguage] {
+        outputs?.filter { $0 != language && $0 != targetLanguage } ?? []
     }
     mutating func selectOutputs(_ selected: [MeetingLanguage]) {
         outputs = selected
@@ -702,7 +721,7 @@ extension MeetingStore {
             try finishDeleting(id, in: db)
             startup.deletionIssues.removeValue(forKey: id)
         } catch {
-            startup.deletionIssues[id] = "Chưa xóa xong phiên \(id). \(error.localizedDescription)"
+            startup.deletionIssues[id] = ui("Could not delete session \(id). \(error.localizedDescription)", "Chưa xóa xong phiên \(id). \(error.localizedDescription)")
             throw error
         }
     }
@@ -890,7 +909,7 @@ extension MeetingStore {
         for chunk in unfinished {
             do { try reconcileAudioChunk(chunk, gapReason: "interruptedAudio", in: db) }
             catch {
-                startup.issues.append("Chưa khôi phục được tệp \(chunk.relativePath). \(error.localizedDescription)")
+                startup.issues.append(ui("Could not recover \(chunk.relativePath). \(error.localizedDescription)", "Chưa khôi phục được tệp \(chunk.relativePath). \(error.localizedDescription)"))
             }
         }
         try db.transaction {

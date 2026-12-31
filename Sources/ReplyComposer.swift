@@ -60,7 +60,7 @@ struct ReplyComposer: View {
             if let opening = presentation.opening, model.activeMeeting != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Text("Soạn câu trả lời").font(.subheadline.weight(.semibold))
+                        Text(ui("Draft reply", "Soạn câu trả lời")).font(.subheadline.weight(.semibold))
                         Spacer(minLength: 0)
                         targetMenu
                         Button {
@@ -68,8 +68,8 @@ struct ReplyComposer: View {
                         } label: {
                             Image(systemName: "chevron.down")
                         }
-                        .help("Thu gọn ô soạn")
-                        .accessibilityLabel("Thu gọn ô soạn")
+                        .help(ui("Collapse editor", "Thu gọn ô soạn"))
+                        .accessibilityLabel(ui("Collapse editor", "Thu gọn ô soạn"))
                     }
                     HStack(spacing: 8) {
                         ReplyDraftEditor(model: model, presentation: presentation, opening: opening,
@@ -77,22 +77,24 @@ struct ReplyComposer: View {
                             .frame(minHeight: 48, idealHeight: 48, maxHeight: 56)
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(appearance.border)
                                 .allowsHitTesting(false))
-                            .accessibilityLabel("Câu trả lời tiếng Việt")
-                        Button("Dịch") { translate() }
+                            .accessibilityLabel(ui("Vietnamese reply", "Câu trả lời tiếng Việt"))
+                        Button(ui("Translate", "Dịch")) { translate() }
                             .buttonStyle(.borderedProminent)
                             .tint(Color(red: 0.40, green: 0.34, blue: 0.77))
                             .disabled(model.isBusy || model.isTranslatingDraft || draftIsBlank)
-                        Button("Xóa") {
+                        Button(ui("Delete", "Xóa")) {
                             presentation.editor?.inputContext?.discardMarkedText()
                             model.clearDraft()
                         }
                     }
                     if model.draft.needsTarget && model.draftReplyTarget == nil {
                         HStack(spacing: 8) {
-                            Text("Dịch sang ngôn ngữ nào?")
+                            Text(ui("Translate to which language?", "Dịch sang ngôn ngữ nào?"))
                             Spacer(minLength: 0)
-                            Button("Nhật") { translate(to: .japanese) }
-                            Button("Anh") { translate(to: .english) }
+                            Button(ui("Japanese", "Nhật")) { translate(to: .japanese) }
+                            Button("ZH") { translate(to: .chinese) }
+                            Button("KO") { translate(to: .korean) }
+                            Button(ui("English", "Anh")) { translate(to: .english) }
                         }
                         .font(.caption)
                     }
@@ -102,7 +104,7 @@ struct ReplyComposer: View {
                             .foregroundStyle(appearance == .light ? Color(red: 0.53, green: 0.27, blue: 0.05) : .orange)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if model.isTranslatingDraft {
-                        Text("Đang dịch…").font(.caption).foregroundStyle(.secondary)
+                        Text(ui("Translating…", "Đang dịch…")).font(.caption).foregroundStyle(.secondary)
                     }
                     if let result = model.draft.result, let target = model.draft.resultTarget {
                         HStack(alignment: .top, spacing: 8) {
@@ -118,7 +120,7 @@ struct ReplyComposer: View {
                             }
                             .foregroundStyle(appearance.reply)
                             Spacer(minLength: 0)
-                            Button("Sao chép") {
+                            Button(ui("Copy", "Sao chép")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(result, forType: .string)
                             }
@@ -134,7 +136,7 @@ struct ReplyComposer: View {
                 Button {
                     presentation.open()
                 } label: {
-                    Label("Soạn câu trả lời", systemImage: "keyboard")
+                    Label(ui("Draft reply", "Soạn câu trả lời"), systemImage: "keyboard")
                 }
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -151,20 +153,22 @@ struct ReplyComposer: View {
 
     private var targetMenu: some View {
         Menu {
-            Button("Tự động") { chooseOverride(nil) }
-            Button("Tiếng Nhật") { chooseOverride(.japanese) }
-            Button("Tiếng Anh") { chooseOverride(.english) }
+            Button(ui("Auto", "Tự động")) { chooseOverride(nil) }
+            Button(ui("Japanese", "Tiếng Nhật")) { chooseOverride(.japanese) }
+            Button(MeetingLanguage.chinese.label) { chooseOverride(.chinese) }
+            Button(MeetingLanguage.korean.label) { chooseOverride(.korean) }
+            Button(ui("English", "Tiếng Anh")) { chooseOverride(.english) }
         } label: {
             Text("VI → \(targetLabel)")
                 .lineLimit(1)
         }
         .fixedSize()
-        .accessibilityLabel("Đích dịch câu trả lời")
+        .accessibilityLabel(ui("Reply language", "Đích dịch câu trả lời"))
     }
 
     private var targetLabel: String {
         if let override = model.replyOverride { return override.label }
-        return model.draftReplyTarget.map { "Tự động · \($0.label)" } ?? "Chọn đích"
+        return model.draftReplyTarget.map { ui("Auto · \($0.label)", "Tự động · \($0.label)") } ?? ui("Select language", "Chọn đích")
     }
 
     private func chooseOverride(_ choice: MeetingLanguage?) {
@@ -203,7 +207,7 @@ private struct ReplyDraftEditor: NSViewRepresentable {
         editor.isVerticallyResizable = true
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
-        editor.setAccessibilityLabel("Câu trả lời tiếng Việt")
+        editor.setAccessibilityLabel(ui("Vietnamese reply", "Câu trả lời tiếng Việt"))
         scroll.drawsBackground = false
         scroll.documentView = editor
         scroll.hasVerticalScroller = true

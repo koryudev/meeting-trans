@@ -18,7 +18,7 @@ struct TranslationInput: Equatable {
     let source: MeetingLanguage
     let target: MeetingLanguage
 
-    var extra: MeetingLanguage? = nil
+    var extra: [MeetingLanguage] = []
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.extra == rhs.extra && lhs.source == rhs.source && lhs.target == rhs.target && lhs.text.utf8.elementsEqual(rhs.text.utf8)

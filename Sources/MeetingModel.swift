@@ -31,14 +31,19 @@ final class MeetingModel: ObservableObject {
     typealias ArchiveFactory = (Meeting, @escaping @Sendable (String) -> Void) async throws -> any MeetingAudioArchive
 
     @Published var language = MeetingLanguageMode.automatic
-    @Published var mode = InputMode.brave
-    @Published private(set) var roomLanguage = MeetingLanguageMode.automatic
+    @Published var mode = InputMode.application
+    @Published private(set) var microphoneLanguage = MeetingLanguageMode.automatic
     @Published private(set) var outputs: [MeetingLanguage] = []
-    func selectLanguage(_ value: MeetingLanguageMode) {
-        guard value != recognitionMode else { return }
-        if mode == .room { roomLanguage = value } else { language = value }
-        runner?.selectLanguage(value.fixedLanguage, on: mode == .room ? .microphone : .desktop)
+    func sourceLanguage(_ source: AudioSource) -> MeetingLanguageMode {
+        source == .microphone ? microphoneLanguage : language
     }
+
+    func selectLanguage(_ value: MeetingLanguageMode, on source: AudioSource) {
+        guard !isBusy, value != sourceLanguage(source) else { return }
+        if source == .microphone { microphoneLanguage = value } else { language = value }
+        runner?.selectLanguage(value.fixedLanguage, on: source)
+    }
+
     func selectOutputs(_ value: [MeetingLanguage]) {
         if let runner, let id = activeMeeting { collect(runner, meetingID: id) }
         outputs = value
@@ -95,7 +100,10 @@ final class MeetingModel: ObservableObject {
 
     @Published private(set) var configPath: String?
     @Published private(set) var meetings: [Meeting] = []
-    @Published private(set) var phase = Phase.idle
+    @Published private(set) var phase = Phase.idle {
+        didSet { if phase != .recording { speakingSources = [] } }
+    }
+    @Published private(set) var speakingSources: Set<AudioSource> = []
     @Published private(set) var isBusy = false {
         didSet { updatePlaybackLock() }
     }
@@ -179,11 +187,15 @@ final class MeetingModel: ObservableObject {
         }
         do {
             let primary = try await translator.translate(input.text, from: input.source, to: input.target, using: config)
-            guard let extra = input.extra else { return primary }
-            try Task.checkCancellation()
-            guard translationEnabled, !isShuttingDown else { throw CancellationError() }
-            let second = try await translator.translate(input.text, from: input.source, to: extra, using: config)
-            return "\(input.target.rawValue.uppercased())  \(primary)\n\(extra.rawValue.uppercased())  \(second)"
+            guard !input.extra.isEmpty else { return primary }
+            var lines = ["\(input.target.rawValue.uppercased())  \(primary)"]
+            for language in input.extra {
+                try Task.checkCancellation()
+                guard translationEnabled, !isShuttingDown else { throw CancellationError() }
+                let text = try await translator.translate(input.text, from: input.source, to: language, using: config)
+                lines.append("\(language.rawValue.uppercased())  \(text)")
+            }
+            return lines.joined(separator: "\n")
         } catch let problem as TranslationProblem {
             try Task.checkCancellation()
             switch problem {
@@ -249,11 +261,11 @@ final class MeetingModel: ObservableObject {
                     selectedMeeting = meetings.first?.id
                     var issues = history.recoveryIssues
                     if history.invalidCount > 0 {
-                        issues.insert("Không đọc được \(history.invalidCount) tệp trong lịch sử.", at: 0)
+                        issues.insert(ui("Could not read \(history.invalidCount) history files.", "Không đọc được \(history.invalidCount) tệp trong lịch sử."), at: 0)
                     }
                     if !issues.isEmpty { notice = issues.joined(separator: "\n") }
                 } catch {
-                    self?.notice = "Không mở được lịch sử. \(error.localizedDescription)"
+                    self?.notice = ui("Cannot open history. \(error.localizedDescription)", "Không mở được lịch sử. \(error.localizedDescription)")
                 }
             }
         }
@@ -266,7 +278,7 @@ final class MeetingModel: ObservableObject {
 
     var liveMeeting: Meeting? { meetings.first { $0.id == activeMeeting } }
 
-    var recognitionMode: MeetingLanguageMode { mode == .room ? roomLanguage : language }
+    var recognitionMode: MeetingLanguageMode { mode == .room ? microphoneLanguage : language }
 
     var isPlaybackLocked: Bool { isShuttingDown || isBusy || activeMeeting != nil }
 
@@ -295,24 +307,6 @@ final class MeetingModel: ObservableObject {
         meeting.id == activeMeeting && (pendingContextStart ?? .infinity) <= segment.start
     }
 
-    func chooseConfig() {
-        let panel = NSOpenPanel()
-        panel.title = "Chọn cấu hình Google Cloud Translation"
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            _ = try TranslationConfiguration.read(url.path)
-            configPath = url.path
-            rejectedConfiguration = nil
-            defaults.set(url.path, forKey: "translationConfigurationPath")
-            notice = nil
-            invalidateTranslations(isFinal: false)
-            refreshPreviewTranslations()
-        } catch {
-            notice = error.localizedDescription
-        }
-    }
-
     func start(capture: any MeetingCapture) async {
         guard phase == .idle, !isBusy, !isBeginning, !isShuttingDown, activeMeeting == nil else { return }
         let mode = self.mode
@@ -329,7 +323,7 @@ final class MeetingModel: ObservableObject {
         do {
             await playback.waitUntilStopped()
             guard let modelDirectory else {
-                throw CaptureIssue("Không tìm thấy model TinyASR trong app.")
+                throw CaptureIssue(ui("TinyASR model not found in the app.", "Không tìm thấy model TinyASR trong app."))
             }
             let language = recognitionMode
             await loadHistory()
@@ -339,7 +333,7 @@ final class MeetingModel: ObservableObject {
             }.value
             try checkPreparation()
             let meeting = Meeting(id: id, startedAt: Date(), language: language, mode: mode,
-                                  appBundle: mode.needsAppAudio ? capture.selectedApp?.bundle : nil,
+                                  appBundle: mode.requiresAppSelection ? capture.selectedApp?.bundle : nil,
                                   state: .recording)
             try await enqueueWrite { [store] in try await store.saveAsync(meeting) }.value
             persisted = true
@@ -349,7 +343,7 @@ final class MeetingModel: ObservableObject {
             self.archive = archive
             try checkPreparation()
             let runner = TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: mode == .room ? nil : meeting.language.fixedLanguage)
-            if mode == .room, let fixed = roomLanguage.fixedLanguage { runner.selectLanguage(fixed, on: .microphone) }
+            if let fixed = microphoneLanguage.fixedLanguage { runner.selectLanguage(fixed, on: .microphone) }
             let audioInput = SessionAudioInput(denoise: denoiseMicrophone) { chunk in
                 archive?.receive(chunk)
                 runner.receive(chunk)
@@ -450,7 +444,7 @@ final class MeetingModel: ObservableObject {
         if sessionFailure == nil || !isEmpty {
             do { try await close(id) }
             catch {
-                let saveError = "Không lưu được cuộc họp. \(error.localizedDescription)"
+                let saveError = ui("Cannot save meeting. \(error.localizedDescription)", "Không lưu được cuộc họp. \(error.localizedDescription)")
                 sessionFailure = [sessionFailure, saveError].compactMap { $0 }.joined(separator: "\n")
             }
         }
@@ -474,14 +468,14 @@ final class MeetingModel: ObservableObject {
                              mode: InputMode) async throws -> UUID {
         capture.setMode(mode)
         guard capture.canStart(mode) else {
-            throw CaptureIssue("Chọn nguồn thu âm đang khả dụng rồi thử lại.")
+            throw CaptureIssue(ui("Select an available audio source and try again.", "Chọn nguồn thu âm đang khả dụng rồi thử lại."))
         }
         let epoch = UUID()
         await capture.startAudioOnly(diagnostic: false, microphoneOnly: !mode.needsAppAudio, preview: false,
                                      speech: { chunk in input.receive(chunk, epochID: epoch) },
                                      onGap: { [weak self] event in self?.receiveGap(event, epoch: epoch) })
         guard capture.phase == .running else {
-            throw CaptureIssue(capture.notice ?? "Không mở được nguồn thu âm.")
+            throw CaptureIssue(capture.notice ?? ui("Cannot open audio source.", "Không mở được nguồn thu âm."))
         }
         captureIsOpen = true
         return epoch
@@ -490,7 +484,7 @@ final class MeetingModel: ObservableObject {
     private func checkPreparation() throws {
         try Task.checkCancellation()
         if isShuttingDown { throw CancellationError() }
-        if sleepRequested { throw CaptureIssue("Máy sắp ngủ. Hãy thử lại sau khi máy thức.") }
+        if sleepRequested { throw CaptureIssue(ui("Your Mac is going to sleep. Try again when it wakes.", "Máy sắp ngủ. Hãy thử lại sau khi máy thức.")) }
         if let sessionFailure { throw CaptureIssue(sessionFailure) }
     }
 
@@ -528,7 +522,7 @@ final class MeetingModel: ObservableObject {
                 runner.finalizeInactive(at: clock.seconds(at: self.now()))
                 self.collect(runner, meetingID: meetingID)
                 if self.sessionCapture?.phase == .stopped {
-                    self.failSession(self.sessionCapture?.notice ?? "Nguồn thu âm đã dừng.", meetingID: meetingID)
+                    self.failSession(self.sessionCapture?.notice ?? ui("Audio capture stopped.", "Nguồn thu âm đã dừng."), meetingID: meetingID)
                     return
                 }
             }
@@ -585,7 +579,7 @@ final class MeetingModel: ObservableObject {
                                  endMS: gap.endMS, reason: gap.reason.rawValue)
         enqueueWrite { [self] in
             do { try await store.saveGapAsync(row) }
-            catch { failSession("Không lưu được khoảng mất âm. \(error.localizedDescription)", meetingID: meetingID) }
+            catch { failSession(ui("Cannot save audio gap. \(error.localizedDescription)", "Không lưu được khoảng mất âm. \(error.localizedDescription)"), meetingID: meetingID) }
         }
     }
 
@@ -597,7 +591,7 @@ final class MeetingModel: ObservableObject {
         do {
             try await enqueueWrite { [store] in try await store.saveSessionStateAsync(snapshot) }.value
         } catch {
-            failSession("Không lưu được trạng thái cuộc họp. \(error.localizedDescription)", meetingID: meetingID)
+            failSession(ui("Cannot save meeting state. \(error.localizedDescription)", "Không lưu được trạng thái cuộc họp. \(error.localizedDescription)"), meetingID: meetingID)
         }
     }
 
@@ -640,7 +634,7 @@ final class MeetingModel: ObservableObject {
 
     nonisolated static func loadTranscriptModels() async throws -> TranscriptModels {
         guard let resources = Bundle.main.resourceURL else {
-            throw CaptureIssue("Không tìm thấy model TinyASR trong app.")
+            throw CaptureIssue(ui("TinyASR model not found in the app.", "Không tìm thấy model TinyASR trong app."))
         }
         let directory = resources.appendingPathComponent("TinyASR", isDirectory: true)
         return try await Task.detached(priority: .userInitiated) {
@@ -719,6 +713,11 @@ final class MeetingModel: ObservableObject {
     }
 
     private func collect(_ runner: TranscriptRunner, meetingID: UUID) {
+        if phase == .recording, activeMeeting == meetingID, let clock {
+            let time = clock.seconds(at: now())
+            let sources = Set(AudioSource.allCases.filter { runner.isSpeaking($0, at: time) })
+            if sources != speakingSources { speakingSources = sources }
+        }
         ingest(runner.drain(), meetingID: meetingID)
     }
 
@@ -766,7 +765,7 @@ final class MeetingModel: ObservableObject {
         guard let meeting = meetings.first(where: { $0.id == id }),
               let original = meeting.segments.first(where: { $0.id == segmentID }),
               original.revision < Int.max else {
-            throw CaptureIssue("Không tìm thấy đoạn cần chép lại.")
+            throw CaptureIssue(ui("Cannot find this section to transcribe again.", "Không tìm thấy đoạn cần chép lại."))
         }
         let range = ASRBacklog(source: original.source, start: original.start, end: original.end)
         let (engine, chunks) = try await archivedAudio(for: meeting, range: range)
@@ -775,7 +774,7 @@ final class MeetingModel: ObservableObject {
         guard let index = meetings.firstIndex(where: { $0.id == id }),
               let row = meetings[index].segments.firstIndex(where: { $0.id == segmentID }),
               meetings[index].segments[row].revision == original.revision else {
-            throw CaptureIssue("Đoạn nói đã thay đổi trong khi chép lại.")
+            throw CaptureIssue(ui("This line changed during transcription.", "Đoạn nói đã thay đổi trong khi chép lại."))
         }
         corrected.revision = original.revision + 1
         var updated = meetings[index]
@@ -789,7 +788,7 @@ final class MeetingModel: ObservableObject {
         updated.segments[row] = corrected
         try await saveArchiveEdit(meetingID: id, replacement: [corrected], removing: [], expected: [original])
         guard let row = meetings.first(where: { $0.id == id })?.segments.first(where: { $0.id == segmentID })
-        else { throw CaptureIssue("Không tìm thấy đoạn đã chép lại.") }
+        else { throw CaptureIssue(ui("Retranscribed line not found.", "Không tìm thấy đoạn đã chép lại.")) }
         return row
     }
 
@@ -804,13 +803,13 @@ final class MeetingModel: ObservableObject {
         }
         let window = context ?? range
         guard window.source == range.source, window.start <= range.start, window.end >= range.end else {
-            throw CaptureIssue("Khoảng chép bù phải bao gồm toàn bộ phần âm thanh bị bỏ qua của đúng nguồn.")
+            throw CaptureIssue(ui("Include the entire missed audio range from the same source.", "Khoảng chép bù phải bao gồm toàn bộ phần âm thanh bị bỏ qua của đúng nguồn."))
         }
         let (engine, chunks) = try await archivedAudio(for: meeting, range: window)
         let recovered = try await engine.retranscribe(chunks, in: window).segments
         try Task.checkCancellation()
         if recovered.isEmpty && window.end - window.start < 0.5 {
-            throw CaptureIssue("Cần thêm âm thanh liền kề để chép bù đoạn ngắn.")
+            throw CaptureIssue(ui("Include adjacent audio to transcribe this short section.", "Cần thêm âm thanh liền kề để chép bù đoạn ngắn."))
         }
         guard let index = meetings.firstIndex(where: { $0.id == id }),
               transcriptionBacklog[id]?.contains(range) == true else { return [] }
@@ -820,11 +819,11 @@ final class MeetingModel: ObservableObject {
                     recovered.contains { $0.start < segment.end && segment.start < $0.end }
             }
             guard overlap.allSatisfy({ $0.start >= window.start && $0.end <= window.end }) else {
-                throw CaptureIssue("Đoạn cần chép bù giao với một câu bên ngoài khoảng đã ghi nhận.")
+                throw CaptureIssue(ui("The selected range overlaps a line outside the recorded interval.", "Đoạn cần chép bù giao với một câu bên ngoài khoảng đã ghi nhận."))
             }
             let originalRevisions = Dictionary(meeting.segments.map { ($0.id, $0.revision) }, uniquingKeysWith: max)
             guard overlap.allSatisfy({ originalRevisions[$0.id] == $0.revision }) else {
-                throw CaptureIssue("Một câu đã thay đổi trong khi chép bù.")
+                throw CaptureIssue(ui("A line changed while transcribing missed audio.", "Một câu đã thay đổi trong khi chép bù."))
             }
             try await saveArchiveEdit(meetingID: id, replacement: recovered, removing: Set(overlap.map(\.id)),
                                       expected: overlap)
@@ -837,7 +836,7 @@ final class MeetingModel: ObservableObject {
 
     private func archivedAudio(for meeting: Meeting, range: ASRBacklog) async throws -> (TranscriptRunner, [PCMChunk]) {
         guard range.start.isFinite, range.end.isFinite, range.end > range.start else {
-            throw CaptureIssue("Khoảng thời gian chép lại không hợp lệ.")
+            throw CaptureIssue(ui("Invalid transcription time range.", "Khoảng thời gian chép lại không hợp lệ."))
         }
         let chunks = try await archiveReader(meeting.id, range)
         var covered = range.start
@@ -848,7 +847,7 @@ final class MeetingModel: ObservableObject {
             if covered >= range.end - 0.002 { break }
         }
         guard covered > range.start, covered >= range.end - 0.002 else {
-            throw CaptureIssue("Âm thanh lưu trữ chưa đủ cho khoảng cần chép lại.")
+            throw CaptureIssue(ui("Not enough recorded audio for the requested interval.", "Âm thanh lưu trữ chưa đủ cho khoảng cần chép lại."))
         }
         let models = try await archiveModels()
         let fixed = meeting.mode == .room ? nil : meeting.language.fixedLanguage
@@ -859,12 +858,12 @@ final class MeetingModel: ObservableObject {
                                  expected: [Segment]) async throws {
         guard deletions[id] == nil, !isShuttingDown, !(id == activeMeeting && isClosing), archiveEdits[id] == nil,
               let index = meetings.firstIndex(where: { $0.id == id }) else {
-            throw CaptureIssue("Phiên đang được lưu hoặc đã thay đổi.")
+            throw CaptureIssue(ui("The session is being saved or has changed.", "Phiên đang được lưu hoặc đã thay đổi."))
         }
         let current = meetings[index]
         let revisions = Dictionary(uniqueKeysWithValues: current.segments.map { ($0.id, $0.revision) })
         guard expected.allSatisfy({ revisions[$0.id] == $0.revision }) else {
-            throw CaptureIssue("Đoạn nói đã thay đổi trong khi chép lại.")
+            throw CaptureIssue(ui("This line changed during transcription.", "Đoạn nói đã thay đổi trong khi chép lại."))
         }
         let touched = Set(expected.map(\.id)).union(replacement.map(\.id))
         archiveEdits[id] = touched
@@ -926,7 +925,7 @@ final class MeetingModel: ObservableObject {
         return meeting.segments.filter { segment in
             let sourceLanguage = meeting.language(of: segment)
             return segment.source == contextSource
-                && (sourceLanguage == .japanese || sourceLanguage == .english)
+                && sourceLanguage != nil && sourceLanguage != .vietnamese
                 && !segment.languageIsUncertain
         }.sorted { left, right in
             if left.end != right.end { return left.end < right.end }
@@ -981,7 +980,7 @@ final class MeetingModel: ObservableObject {
                   let target = outputs.isEmpty ? target(for: source, at: preview.start, override: replyOverride, context: context, in: meeting) : outputs.first(where: { $0 != source })
             else { continue }
             eligible.insert(preview.id)
-            let input = TranslationInput(text: original, source: source, target: target, extra: outputs.first { $0 != source && $0 != target })
+            let input = TranslationInput(text: original, source: source, target: target, extra: outputs.filter { $0 != source && $0 != target })
             if previewRevisions[preview.id] == preview.revision,
                previewTranslations[preview.id]?.input == input { continue }
             translationQueue.cancel(meeting: id, segment: preview.id, isFinal: false)
@@ -1024,7 +1023,7 @@ final class MeetingModel: ObservableObject {
               row.translationState == .pending || preparingFinals[row.id] != nil,
               let prefix = finalizedPreviewResults[row.id], prefix.key.meeting == meeting.id,
               prefix.key.source == meeting.language(of: row),
-              prefix.input.extra == row.extraTarget, prefix.key.target == meeting.translationTarget(of: row) else { return row }
+              prefix.input.extra == row.extraTargets, prefix.key.target == meeting.translationTarget(of: row) else { return row }
         var display = row
         display.translation = prefix.displayText
         display.translationState = .pending
@@ -1049,7 +1048,7 @@ final class MeetingModel: ObservableObject {
                                          source: source, target: target, isFinal: true)
                 preparingFinals[id] = key
                 preparations.append(key)
-                let input = TranslationInput(text: segment.text, source: source, target: target, extra: segment.extraTarget)
+                let input = TranslationInput(text: segment.text, source: source, target: target, extra: segment.extraTargets)
                 segment.translationError = nil
                 if let cached = finalizedPreviewResults[id], cached.key.meeting == meeting.id,
                    cached.input == input, let text = cached.text {
@@ -1080,7 +1079,7 @@ final class MeetingModel: ObservableObject {
                 if segment.translationState != .pending {
                     finalizedPreviewResults.removeValue(forKey: key.segment)
                 } else {
-                    let input = TranslationInput(text: segment.text, source: key.source, target: key.target, extra: segment.extraTarget)
+                    let input = TranslationInput(text: segment.text, source: key.source, target: key.target, extra: segment.extraTargets)
                     translationQueue.enqueue(key, input: input, audioSource: segment.source)
                 }
             }
@@ -1151,7 +1150,7 @@ final class MeetingModel: ObservableObject {
                 meetings[index].segments[row] = resultRow
             } else {
                 meetings[index].segments[row].translationState = .failed
-                meetings[index].segments[row].translationError = "Không lưu được kết quả dịch. Hãy thử dịch lại."
+                meetings[index].segments[row].translationError = ui("Cannot save translation. Try translating again.", "Không lưu được kết quả dịch. Hãy thử dịch lại.")
             }
         }
     }
@@ -1180,7 +1179,7 @@ final class MeetingModel: ObservableObject {
             } catch {
                 failedClosures.insert(meeting.id)
                 saveFailure = error.localizedDescription
-                notice = "Không lưu được cuộc họp. \(error.localizedDescription)"
+                notice = ui("Cannot save meeting. \(error.localizedDescription)", "Không lưu được cuộc họp. \(error.localizedDescription)")
                 throw error
             }
         }
@@ -1209,7 +1208,7 @@ final class MeetingModel: ObservableObject {
             failedSegments[meetingID, default: []].formUnion(ids)
             saveFailure = error.localizedDescription
             if runner != nil { failSession(error.localizedDescription, meetingID: meetingID) }
-            notice = "Không lưu được cuộc họp. \(error.localizedDescription)"
+            notice = ui("Cannot save meeting. \(error.localizedDescription)", "Không lưu được cuộc họp. \(error.localizedDescription)")
             return false
         }
     }
@@ -1219,7 +1218,7 @@ final class MeetingModel: ObservableObject {
     private func clearSaveFailureIfSaved() {
         if !hasFailedWrites {
             saveFailure = nil
-            if notice?.hasPrefix("Không lưu được cuộc họp.") == true { notice = nil }
+            if notice?.hasPrefix(ui("Cannot save meeting.", "Không lưu được cuộc họp.")) == true { notice = nil }
         }
     }
 
@@ -1295,7 +1294,7 @@ extension MeetingModel {
         draft.needsTarget = false
         draft.error = nil
         guard translationEnabled else {
-            draft.error = "Chọn bộ dịch để dịch câu trả lời."
+            draft.error = ui("Choose a translation provider for your reply.", "Chọn bộ dịch để dịch câu trả lời.")
             return nil
         }
         let config: TranslationConfiguration
@@ -1334,7 +1333,7 @@ extension MeetingModel {
                 self.draft.result = text
             case .failure(let error):
                 if (error as? TranslationProblem) == .transport {
-                    self.draft.error = "Mất kết nối với Google. Khi có mạng, bấm Dịch để thử lại."
+                    self.draft.error = ui("Lost connection to Google. Click Translate when you're online again.", "Mất kết nối với Google. Khi có mạng, bấm Dịch để thử lại.")
                 } else {
                     self.draft.error = error.localizedDescription
                 }
@@ -1377,7 +1376,7 @@ extension MeetingModel {
             defer { deletions.removeValue(forKey: id) }
             do { try await mark.value }
             catch {
-                notice = "Không thể đánh dấu xóa cuộc họp. \(error.localizedDescription)"
+                notice = ui("Cannot mark meeting for deletion. \(error.localizedDescription)", "Không thể đánh dấu xóa cuộc họp. \(error.localizedDescription)")
                 return
             }
             playback.invalidate(meetingID: id)
@@ -1392,7 +1391,7 @@ extension MeetingModel {
             do {
                 try await store.deleteAsync(id)
             } catch {
-                notice = "Chưa xóa xong “\(historyMeetingName(meeting))”. Sẽ thử lại khi mở ứng dụng. "
+                notice = ui("Could not finish deleting “\(historyMeetingName(meeting))”. Will retry on launch. ", "Chưa xóa xong “\(historyMeetingName(meeting))”. Sẽ thử lại khi mở ứng dụng. ")
                     + error.localizedDescription
             }
         }

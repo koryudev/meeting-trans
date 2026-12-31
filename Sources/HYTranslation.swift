@@ -54,6 +54,8 @@ final class HYTranslation {
     func translate(_ text: String, to target: MeetingLanguage) async throws -> String {
         let name: String = switch target {
         case .english: "English"
+        case .chinese: "Simplified Chinese"
+        case .korean: "Korean"
         case .japanese: "Japanese"
         case .vietnamese: "Vietnamese"
         }

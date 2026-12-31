@@ -28,6 +28,8 @@ struct AppChoice: Identifiable, Equatable {
 
     func supports(_ mode: InputMode) -> Bool {
         switch mode {
+        case .application: true
+        case .system: false
         case .brave: isBrowser
         case .teamsDesktop: isTeams
         case .room: false
@@ -102,6 +104,16 @@ final class CaptureModel: ObservableObject {
         case running = "Đang theo dõi"
         case stopping = "Đang dừng"
         case stopped = "Đã dừng"
+
+        var label: String {
+            switch self {
+            case .idle: ui("Ready", rawValue)
+            case .starting: ui("Connecting", rawValue)
+            case .running: ui("Listening", rawValue)
+            case .stopping: ui("Stopping", rawValue)
+            case .stopped: ui("Stopped", rawValue)
+            }
+        }
     }
 
     @Published var selection: pid_t?
@@ -110,14 +122,14 @@ final class CaptureModel: ObservableObject {
     @Published private(set) var stats = CaptureStats()
     @Published private(set) var notice: String?
     @Published private(set) var teamsStatus = ""
-    @Published private(set) var mode = InputMode.brave
+    @Published private(set) var mode = InputMode.application
     @Published private(set) var requiresReselection = false
     @Published private(set) var reconnectChoices: [AppChoice] = []
     @Published private(set) var missingSources: Set<AudioSource> = []
     @Published private(set) var isPreview = false
     @Published private(set) var canUseSystemPicker = false
     @Published private(set) var micOnly = false
-    @Published private(set) var microphoneName = "Thiết bị mặc định"
+    @Published private(set) var microphoneName = ui("Default device", "Thiết bị mặc định")
     private let evidenceURL: URL?
     private var stream: SCStream?
     private var metrics: AudioMetrics?
@@ -167,16 +179,16 @@ final class CaptureModel: ObservableObject {
         if canChoose, let previous, selectedApp?.isSameProcess(as: previous) != true { selection = nil }
         let workspace = NSWorkspace.shared
         if apps.contains(where: \.isTeams) {
-            teamsStatus = "Chọn tiến trình Teams đang chạy."
+            teamsStatus = ui("Select the running Teams process.", "Chọn tiến trình Teams đang chạy.")
         } else if AppChoice.teams.contains(where: { workspace.urlForApplication(withBundleIdentifier: $0) != nil }) {
-            teamsStatus = "Mở Teams Desktop rồi làm mới danh sách."
+            teamsStatus = ui("Open Teams Desktop and refresh the list.", "Mở Teams Desktop rồi làm mới danh sách.")
         } else {
-            teamsStatus = "Không tìm thấy Teams Desktop. Có thể chọn Teams Web."
+            teamsStatus = ui("Teams Desktop not found. Try Teams Web.", "Không tìm thấy Teams Desktop. Có thể chọn Teams Web.")
         }
     }
 
     private func refreshMicrophoneName() {
-        let name = AVCaptureDevice.default(for: .audio)?.localizedName ?? "Thiết bị mặc định"
+        let name = AVCaptureDevice.default(for: .audio)?.localizedName ?? ui("Default device", "Thiết bị mặc định")
         if name != microphoneName { microphoneName = name }
     }
 
@@ -189,6 +201,20 @@ final class CaptureModel: ObservableObject {
         chooseDefault()
     }
 
+    /// Commit the exact menu choice, never a default process picked during a mode switch.
+    func chooseApp(_ app: AppChoice, for input: InputMode = .application) {
+        guard canChoose, input.requiresAppSelection, app.supports(input) else { return }
+        setMode(input)
+        refresh()
+        guard apps.contains(where: { $0.isSameProcess(as: app) }) else {
+            selection = nil
+            notice = ui("That app closed or restarted. Choose it again.", "Ứng dụng đã đóng hoặc khởi động lại. Hãy chọn lại.")
+            return
+        }
+        selection = app.pid
+        notice = nil
+    }
+
     private func chooseDefault() {
         let preferred = sourceChoices.filter { $0.bundle == (mode == .teamsDesktop ? AppChoice.teams[0] : AppChoice.brave) }
         if preferred.count == 1 { selection = preferred.first?.pid }
@@ -196,7 +222,7 @@ final class CaptureModel: ObservableObject {
     }
 
     func canStart(_ mode: InputMode) -> Bool {
-        canChoose && (!mode.needsAppAudio || selectedApp?.supports(mode) == true)
+        canChoose && self.mode == mode && (!mode.requiresAppSelection || selectedApp?.supports(mode) == true)
     }
 
     private func runningApps(bundle: String? = nil) -> [AppChoice] {
@@ -223,12 +249,12 @@ final class CaptureModel: ObservableObject {
         notice = nil
         stats = CaptureStats()
         attempt += 1
-        var stage = "Kiểm tra quyền micro"
+        var stage = ui("Check microphone access", "Kiểm tra quyền micro")
         do {
             guard await microphoneAllowed() else {
-                throw CaptureIssue("Cho phép Meeting Trans trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micro, rồi thử lại.")
+                throw CaptureIssue(ui("Allow Meeting Trans in System Settings → Privacy & Security → Microphone and try again.", "Cho phép Meeting Trans trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micro, rồi thử lại."))
             }
-            stage = useSystemPicker ? "Chọn ứng dụng qua macOS" : "Liệt kê ứng dụng qua ScreenCaptureKit"
+            stage = useSystemPicker ? ui("Select an app in macOS", "Chọn ứng dụng qua macOS") : ui("List apps using ScreenCaptureKit", "Liệt kê ứng dụng qua ScreenCaptureKit")
             let filter = try await useSystemPicker ? systemFilter(for: target) : directFilter(for: target)
             let config = SCStreamConfiguration()
             config.capturesAudio = true
@@ -247,10 +273,10 @@ final class CaptureModel: ObservableObject {
                 }
             }
             let stream = SCStream(filter: filter, configuration: config, delegate: metrics)
-            stage = "Gắn đầu vào ScreenCaptureKit"
+            stage = ui("Attach ScreenCaptureKit input", "Gắn đầu vào ScreenCaptureKit")
             try stream.addStreamOutput(metrics, type: .audio, sampleHandlerQueue: metrics.queue)
             try stream.addStreamOutput(metrics, type: .microphone, sampleHandlerQueue: metrics.queue)
-            stage = "Khởi động luồng ScreenCaptureKit"
+            stage = ui("Start the ScreenCaptureKit stream", "Khởi động luồng ScreenCaptureKit")
             try await stream.startCapture()
             self.stream = stream
             self.metrics = metrics
@@ -273,9 +299,10 @@ final class CaptureModel: ObservableObject {
                         onGap: ((CaptureGapEvent) -> Void)? = nil) async {
         guard canChoose, !diagnostic || isTestMode else { return }
         let micOnly = diagnostic || microphoneOnly
-        let target = micOnly ? nil : selectedApp
-        guard micOnly || (target != nil && (isTestMode || target?.supports(mode) == true)) else {
-            notice = "Chọn một ứng dụng đang chạy trước khi bắt đầu."
+        let systemAudio = !micOnly && mode == .system
+        let target = micOnly || systemAudio ? nil : selectedApp
+        guard micOnly || systemAudio || (target != nil && (isTestMode || target?.supports(mode) == true)) else {
+            notice = ui("Choose a running app before starting.", "Chọn một ứng dụng đang chạy trước khi bắt đầu.")
             return
         }
         phase = .starting
@@ -284,15 +311,17 @@ final class CaptureModel: ObservableObject {
         attempt += 1
         guard await microphoneAllowed() else {
             phase = .stopped
-            notice = "Cho phép Meeting Trans trong Cài đặt quyền → Micro, rồi thử lại."
+            notice = ui("Grant microphone access in Permissions and try again.", "Cho phép Meeting Trans trong Cài đặt quyền → Micro, rồi thử lại.")
             return
         }
         let metrics = AudioMetrics(testTones: isTestMode, speech: preview ? nil : speech)
         do {
-            if let target {
+            if systemAudio {
+                try openSystemAudio(metrics: metrics)
+            } else if let target {
                 guard isRunning(target) else {
                     refresh()
-                    throw CaptureIssue("Ứng dụng đã chọn đã đổi tiến trình. Hãy chọn lại ứng dụng.")
+                    throw CaptureIssue(ui("The app process changed. Select the app again.", "Ứng dụng đã chọn đã đổi tiến trình. Hãy chọn lại ứng dụng."))
                 }
                 try openDesktop(for: target, metrics: metrics)
                 rememberPeers(of: target)
@@ -315,16 +344,28 @@ final class CaptureModel: ObservableObject {
         }
     }
 
+    private func openSystemAudio(metrics: AudioMetrics) throws {
+        guard mode == .system else { throw CaptureIssue(ui("Select system audio first.", "Hãy chọn Toàn hệ thống trước.")) }
+        let tap = AppAudioTap()
+        let openedAt = AudioHostClock.now()
+        let device = AppAudioTap.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
+        metrics.beginInput(.desktop)
+        try tap.start(scope: .system, metrics: metrics, validate: {})
+        desktopOpenedAt = openedAt
+        desktopTap = tap
+        outputDevice = device
+    }
+
     private func openDesktop(for target: AppChoice, metrics: AudioMetrics) throws {
-        guard isRunning(target) else { throw CaptureIssue("Ứng dụng đã chọn đã đóng.") }
+        guard isRunning(target) else { throw CaptureIssue(ui("The selected app has closed.", "Ứng dụng đã chọn đã đóng.")) }
         let processes = try AppAudioTap.audioProcesses(of: target.pid)
-        guard isRunning(target) else { throw CaptureIssue("Ứng dụng đã chọn đã đổi tiến trình.") }
+        guard isRunning(target) else { throw CaptureIssue(ui("The selected app process changed.", "Ứng dụng đã chọn đã đổi tiến trình.")) }
         let tap = AppAudioTap()
         let openedAt = AudioHostClock.now()
         let device = AppAudioTap.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
         metrics.beginInput(.desktop)
         try tap.start(processes: processes, metrics: metrics) {
-            guard isRunning(target) else { throw CaptureIssue("Ứng dụng đã chọn đã đổi tiến trình.") }
+            guard isRunning(target) else { throw CaptureIssue(ui("The selected app process changed.", "Ứng dụng đã chọn đã đổi tiến trình.")) }
         }
         desktopOpenedAt = openedAt
         desktopTap = tap
@@ -340,9 +381,9 @@ final class CaptureModel: ObservableObject {
 
     private func openMicrophone(metrics: AudioMetrics) throws {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            throw CaptureIssue("Cho phép Meeting Trans trong Cài đặt quyền → Micro, rồi thử lại.")
+            throw CaptureIssue(ui("Grant microphone access in Permissions and try again.", "Cho phép Meeting Trans trong Cài đặt quyền → Micro, rồi thử lại."))
         }
-        let unavailable = CaptureIssue("Chọn một thiết bị thu trong Cài đặt hệ thống → Âm thanh → Đầu vào.")
+        let unavailable = CaptureIssue(ui("Choose an input device in System Settings → Sound → Input.", "Chọn một thiết bị thu trong Cài đặt hệ thống → Âm thanh → Đầu vào."))
         guard let device = AppAudioTap.defaultDevice(kAudioHardwarePropertyDefaultInputDevice) else {
             throw unavailable
         }
@@ -420,6 +461,22 @@ final class CaptureModel: ObservableObject {
     }
 
     private func checkDesktop(metrics: AudioMetrics, now: TimeInterval) {
+        if mode == .system && !micOnly {
+            if let tap = desktopTap {
+                let playing = (try? AppAudioTap.audioProcesses(of: nil).contains(where: \.isRunningOutput)) ?? false
+                if outputDevice != AppAudioTap.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice) {
+                    loseDesktop(.outputDeviceChanged, metrics: metrics)
+                } else if !tap.isAlive || CaptureHealth.isStalled(stats.desktop, since: desktopOpenedAt, now: now, expectsSamples: playing) {
+                    loseDesktop(.tapUnavailable, metrics: metrics)
+                } else {
+                    if !playing { gapBoundaries.observeIdle(.desktop, at: now) }
+                    return
+                }
+            }
+            do { try openSystemAudio(metrics: metrics) }
+            catch { setSourceNotice(.desktop, describe(error)) }
+            return
+        }
         guard let target = activeTarget else { return }
         do {
             let targetIsRunning = isRunning(target)
@@ -456,7 +513,7 @@ final class CaptureModel: ObservableObject {
                 if requiresReselection || (!candidates.isEmpty && replacement == nil) {
                     requiresReselection = true
                     if reconnectChoices != candidates { reconnectChoices = candidates }
-                    setSourceNotice(.desktop, "Chọn lại tiến trình của \(target.name). Micro tiếp tục thu nếu khả dụng.")
+                    setSourceNotice(.desktop, ui("Reselect \(target.name). The microphone will keep recording if available.", "Chọn lại tiến trình của \(target.name). Micro tiếp tục thu nếu khả dụng."))
                     return
                 }
                 guard let unique = replacement else { return }
@@ -467,7 +524,7 @@ final class CaptureModel: ObservableObject {
             updateActiveSelection(candidate)
         } catch {
             loseDesktop(.tapUnavailable, metrics: metrics)
-            setSourceNotice(.desktop, "\(describe(error)) Micro tiếp tục thu nếu khả dụng.")
+            setSourceNotice(.desktop, ui("\(describe(error)) The microphone will keep recording if available.", "\(describe(error)) Micro tiếp tục thu nếu khả dụng."))
         }
     }
 
@@ -501,7 +558,7 @@ final class CaptureModel: ObservableObject {
         desktopTap = nil
         for event in events { emitGap(event) }
         metrics.beginInput(.desktop)
-        setSourceNotice(.desktop, "Đang kết nối lại tiếng ứng dụng đã chọn. Micro tiếp tục thu nếu khả dụng.")
+        setSourceNotice(.desktop, mode == .system ? ui("Reconnecting system audio.", "Đang kết nối lại âm thanh hệ thống.") : ui("Reconnecting app audio. The microphone will keep recording if available.", "Đang kết nối lại tiếng ứng dụng đã chọn. Micro tiếp tục thu nếu khả dụng."))
     }
 
     private func checkMicrophone(metrics: AudioMetrics, now: TimeInterval) {
@@ -517,9 +574,9 @@ final class CaptureModel: ObservableObject {
                                         now: AudioHostClock.now())
         for event in events { emitGap(event) }
         metrics.beginInput(.microphone)
-        setSourceNotice(.microphone, "Đang kết nối lại micro.")
+        setSourceNotice(.microphone, ui("Reconnecting microphone.", "Đang kết nối lại micro."))
         do { try openMicrophone(metrics: metrics) }
-        catch { setSourceNotice(.microphone, "Mất micro. \(describe(error))") }
+        catch { setSourceNotice(.microphone, ui("Microphone disconnected. \(describe(error))", "Mất micro. \(describe(error))")) }
     }
 
     private func emitGap(_ event: CaptureGapEvent) {
@@ -545,7 +602,7 @@ final class CaptureModel: ObservableObject {
         guard let application = content.applications.first(where: {
             $0.processID == target.pid && $0.bundleIdentifier == target.bundle
         }) else {
-            throw CaptureIssue("ScreenCaptureKit chưa thấy \(target.name). Mở một cửa sổ của ứng dụng rồi làm mới danh sách.")
+            throw CaptureIssue(ui("ScreenCaptureKit cannot find \(target.name). Open an app window and refresh.", "ScreenCaptureKit chưa thấy \(target.name). Mở một cửa sổ của ứng dụng rồi làm mới danh sách."))
         }
         let window = content.windows.first { $0.isOnScreen && $0.owningApplication?.processID == target.pid }
         let display = window.flatMap { window in
@@ -553,7 +610,7 @@ final class CaptureModel: ObservableObject {
                 intersectionArea(a.frame, window.frame) < intersectionArea(b.frame, window.frame)
             }
         } ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first
-        guard let display else { throw CaptureIssue("Không có màn hình khả dụng. Kết nối hoặc đánh thức màn hình rồi thử lại.") }
+        guard let display else { throw CaptureIssue(ui("Connect or wake a display and try again.", "Không có màn hình khả dụng. Kết nối hoặc đánh thức màn hình rồi thử lại.")) }
         return SCContentFilter(display: display, including: [application], exceptingWindows: [])
     }
 
@@ -573,7 +630,7 @@ final class CaptureModel: ObservableObject {
         }
         if #available(macOS 15.2, *),
            !filter.includedApplications.contains(where: { $0.processID == target.pid }) {
-            throw CaptureIssue("Trong bộ chọn macOS, hãy chọn đúng \(target.name) đã chọn trong Meeting Trans.")
+            throw CaptureIssue(ui("Choose \(target.name) in the macOS picker to match Meeting Trans.", "Trong bộ chọn macOS, hãy chọn đúng \(target.name) đã chọn trong Meeting Trans."))
         }
         return filter
     }
@@ -662,7 +719,7 @@ final class CaptureModel: ObservableObject {
         if value.domain == SCStreamErrorDomain {
             switch value.code {
             case -3801, -3803:
-                return "Chọn ứng dụng qua macOS hoặc cấp quyền Screen & System Audio Recording cho Meeting Trans trong Cài đặt hệ thống. Mở lại app nếu được yêu cầu. \(details)"
+                return ui("Use the macOS app picker or grant Screen & System Audio Recording access in System Settings. Reopen the app if asked. \(details)", "Chọn ứng dụng qua macOS hoặc cấp quyền Screen & System Audio Recording cho Meeting Trans trong Cài đặt hệ thống. Mở lại app nếu được yêu cầu. \(details)")
             case -3820:
                 return "Check Microphone permissions and select an input in System Settings → Sound → Input. \(details)"
             default:
@@ -687,7 +744,7 @@ private final class PickerObserver: NSObject, SCContentSharingPickerObserver {
     }
 
     func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
-        complete(.failure(CaptureIssue("Đã hủy chọn ứng dụng trong macOS.")))
+        complete(.failure(CaptureIssue(ui("App selection canceled.", "Đã hủy chọn ứng dụng trong macOS."))))
     }
 
     func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter,

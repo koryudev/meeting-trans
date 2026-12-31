@@ -17,7 +17,7 @@ enum AudioHostClock {
 enum AudioSource: String, CaseIterable, Codable, Sendable {
     case desktop, microphone
 
-    var label: String { self == .desktop ? "Ứng dụng" : "Micro" }
+    var label: String { self == .desktop ? ui("App", "Ứng dụng") : ui("Mic", "Micro") }
 }
 
 struct SourceStats: Codable {

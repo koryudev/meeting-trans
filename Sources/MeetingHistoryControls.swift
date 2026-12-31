@@ -17,7 +17,7 @@ struct MeetingHistoryPlaybackControls: View {
                         if playback.isPlaying { playback.stop() }
                         else { playback.playMeeting(meeting.id) }
                     } label: {
-                        Label(playback.isPlaying ? "Dừng phát" : "Phát cả cuộc họp",
+                        Label(playback.isPlaying ? ui("Stop playback", "Dừng phát") : ui("Play meeting", "Phát cả cuộc họp"),
                               systemImage: playback.isPlaying ? "stop.fill" : "play.fill")
                     }
                     Slider(value: Binding(
@@ -26,7 +26,7 @@ struct MeetingHistoryPlaybackControls: View {
                             if scrubMS != nil { scrubMS = value }
                             else { seek(value) }
                         }
-                    ), in: 0...Double(catalog.durationMS)) { Text("Vị trí phát lại") } onEditingChanged: { editing in
+                    ), in: 0...Double(catalog.durationMS)) { Text(ui("Playback position", "Vị trí phát lại")) } onEditingChanged: { editing in
                         if editing { scrubMS = Double(playback.positionMS) }
                         else if let scrubMS {
                             self.scrubMS = nil
@@ -40,17 +40,17 @@ struct MeetingHistoryPlaybackControls: View {
                 .disabled(isCaptureLocked)
             }
             if isCaptureLocked {
-                status("Có thể nghe lại sau khi kết thúc ghi âm.")
+                status(ui("Playback is available after recording stops.", "Có thể nghe lại sau khi kết thúc ghi âm."))
             } else if let notice = playback.notice {
                 status(notice)
             } else if let catalog = playback.catalog, catalog.meetingID == meeting.id, !catalog.hasAudio {
                 status(catalog.hasArchiveMetadata
-                       ? "Tệp âm thanh bị thiếu hoặc không đọc được. Bạn vẫn có thể xem lời thoại."
-                       : "Cuộc họp này chỉ có lời thoại đã lưu.")
+                       ? ui("Audio is missing or unreadable. You can still read the transcript.", "Tệp âm thanh bị thiếu hoặc không đọc được. Bạn vẫn có thể xem lời thoại.")
+                       : ui("This meeting only has a transcript.", "Cuộc họp này chỉ có lời thoại đã lưu."))
             }
             if let catalog = playback.catalog, catalog.meetingID == meeting.id,
                catalog.hasArchiveMetadata, !catalog.gaps.isEmpty {
-                DisclosureGroup("Khoảng thiếu âm thanh (\(catalog.gaps.count))") {
+                DisclosureGroup(ui("Audio gaps (\(catalog.gaps.count))", "Khoảng thiếu âm thanh (\(catalog.gaps.count))")) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(catalog.gaps, id: \.self) { gap in
@@ -96,18 +96,18 @@ struct MeetingSentencePlaybackButton: View {
         Button {
             playback.toggleSentence(segment, meetingID: meetingID)
         } label: {
-            Label(active ? "Dừng phát câu" : "Phát câu từ \(segment.source.label)",
+            Label(active ? ui("Stop playing line", "Dừng phát câu") : ui("Play line from \(segment.source.label)", "Phát câu từ \(segment.source.label)"),
                   systemImage: active ? "stop.circle.fill" : "play.circle")
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(.borderless)
         .disabled(isCaptureLocked || !available)
-        .help(isCaptureLocked ? "Đang ghi âm"
-              : active ? "Dừng phát câu"
-              : available ? "Phát câu từ \(segment.source.label)" : "Câu này không có âm thanh đọc được")
+        .help(isCaptureLocked ? ui("Recording", "Đang ghi âm")
+              : active ? ui("Stop playing line", "Dừng phát câu")
+              : available ? ui("Play line from \(segment.source.label)", "Phát câu từ \(segment.source.label)") : ui("This line has no playable audio", "Câu này không có âm thanh đọc được"))
         if !isCaptureLocked, !available,
            let catalog = playback.catalog, catalog.meetingID == meetingID, catalog.hasAudio {
-            Text("Thiếu âm thanh").font(.caption).foregroundStyle(.secondary)
+            Text(ui("Missing audio", "Thiếu âm thanh")).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -124,15 +124,15 @@ struct MeetingHistoryDeleteButton: View {
             pending = meeting
             confirming = true
         } label: {
-            Label("Xóa cuộc họp", systemImage: "trash")
+            Label(ui("Delete meeting", "Xóa cuộc họp"), systemImage: "trash")
         }
         .disabled(disabled)
-        .confirmationDialog("Xóa “\(historyMeetingName(pending ?? meeting))”?",
+        .confirmationDialog(ui("Delete “\(historyMeetingName(pending ?? meeting))”?", "Xóa “\(historyMeetingName(pending ?? meeting))”?"),
                             isPresented: $confirming, titleVisibility: .visible, presenting: pending) { confirmed in
-            Button("Xóa cuộc họp", role: .destructive) { delete(confirmed.id) }
-            Button("Hủy", role: .cancel) {}
+            Button(ui("Delete meeting", "Xóa cuộc họp"), role: .destructive) { delete(confirmed.id) }
+            Button(ui("Cancel", "Hủy"), role: .cancel) {}
         } message: { _ in
-            Text("Âm thanh, lời thoại và bản dịch của cuộc họp này sẽ bị xóa.")
+            Text(ui("This will delete the recording, transcript and translations.", "Âm thanh, lời thoại và bản dịch của cuộc họp này sẽ bị xóa."))
         }
     }
 }

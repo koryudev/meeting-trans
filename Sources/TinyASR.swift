@@ -21,7 +21,7 @@ final class TinyASRModel: @unchecked Sendable {
         let vad = directory.appendingPathComponent("silero_vad.onnx")
         var error = [CChar](repeating: 0, count: 1024)
         guard let handle = tinyasr_load_file(asr.path, vad.path, &error, error.count) else {
-            throw CaptureIssue("TinyASR không mở được model \(language.label). \(String(cString: error))")
+            throw CaptureIssue(ui("TinyASR cannot open the \(language.label) model. \(String(cString: error))", "TinyASR không mở được model \(language.label). \(String(cString: error))"))
         }
         self.handle = handle
         tinyasr_set_threads(handle, 2)
@@ -63,7 +63,7 @@ enum TranscriptModels: Sendable {
         default:
             break
         }
-        throw CaptureIssue("TinyASR chưa tải model \(language.label).")
+        throw CaptureIssue(ui("TinyASR has not loaded the \(language.label) model.", "TinyASR chưa tải model \(language.label)."))
     }
 }
 
@@ -76,13 +76,13 @@ final class TinySpeechDetector: @unchecked Sendable {
         let vad = try Data(contentsOf: directory.appendingPathComponent("silero_vad.onnx"))
         guard let handle = data.withUnsafeBytes({
             tinylid_load($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-        }) else { throw CaptureIssue("Không mở được model nhận diện ngôn ngữ TinyLID.") }
+        }) else { throw CaptureIssue(ui("Cannot open TinyLID.", "Không mở được model nhận diện ngôn ngữ TinyLID.")) }
         let result = vad.withUnsafeBytes {
             tinylid_set_vad(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
         guard result == 0 else {
             tinylid_free(handle)
-            throw CaptureIssue("Không mở được bộ phát hiện giọng nói cho TinyLID.")
+            throw CaptureIssue(ui("Cannot load the voice activity detector.", "Không mở được bộ phát hiện giọng nói cho TinyLID."))
         }
         tinylid_set_threads(handle, 2)
         self.handle = handle
@@ -107,7 +107,7 @@ final class TinySpeechDetector: @unchecked Sendable {
         }
         if result == 0 { return nil }
         guard result == 1, let language = MeetingLanguage(rawValue: String(cString: code)) else {
-            throw CaptureIssue("Không nhận diện được ngôn ngữ của đoạn nói.")
+            throw CaptureIssue(ui("Could not identify the spoken language.", "Không nhận diện được ngôn ngữ của đoạn nói."))
         }
         return (language, probability)
     }
@@ -156,13 +156,15 @@ enum FinalTranscriptLanguage {
     static func agrees(_ text: String, with language: MeetingLanguage) -> Bool {
         let letters = text.lowercased().filter(\.isLetter)
         guard letters.count >= 16, Set(letters).count >= 8 else { return false }
-        if language != .japanese {
+        if language != .japanese && language != .chinese {
             let words = text.lowercased().split { !$0.isLetter }
             guard Set(words).count >= 4 else { return false }
         }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        return (recognizer.languageHypotheses(withMaximum: 1)[NLLanguage(rawValue: language.rawValue)] ?? 0) >= 0.95
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 1)
+        if language == .chinese { return (hypotheses[.simplifiedChinese] ?? hypotheses[.traditionalChinese] ?? 0) >= 0.95 }
+        return (hypotheses[NLLanguage(rawValue: language.rawValue)] ?? 0) >= 0.95
     }
 }
 
@@ -263,7 +265,7 @@ private final class TinySourceSession {
         var error = [CChar](repeating: 0, count: 1024)
         guard let handle = tinyasr_session_new(model.handle, model.language.rawValue, nil, 0, 1,
                                                &error, error.count) else {
-            throw CaptureIssue("TinyASR không khởi tạo được luồng. \(String(cString: error))")
+            throw CaptureIssue(ui("Cannot start TinyASR. \(String(cString: error))", "TinyASR không khởi tạo được luồng. \(String(cString: error))"))
         }
         self.handle = handle
     }
@@ -358,7 +360,7 @@ private final class StreamingSource {
     private var preRoll: [Float] = []
     private var vadFrames: [Float] = []
     private var untilVAD = StreamingSource.vadStride
-    private var hasSpeech = false
+    private(set) var hasSpeech = false
     private var brief: BriefCandidate?
     private var turn: Turn?
     private var result = PCMTranscription()
@@ -708,6 +710,7 @@ final class TranscriptRunner: @unchecked Sendable {
         // These values are guarded by resultLock.
         var generation = 0
         var hasDroppedAudio = false
+        var speechEnd: Double?
         var queuedStarts: [UUID: Double] = [:]
         var backlog: [ASRBacklog] = []
 
@@ -763,8 +766,9 @@ final class TranscriptRunner: @unchecked Sendable {
             }
             if !lane.hasDroppedAudio { lane.generation += 1 }
             lane.hasDroppedAudio = true
+            lane.speechEnd = nil
             previews[source] = nil
-            issue = "Hàng đợi TinyASR đầy. Một phần âm thanh cần được chép bù."
+            issue = ui("TinyASR queue full. Some audio needs to be transcribed later.", "Hàng đợi TinyASR đầy. Một phần âm thanh cần được chép bù.")
             return
         }
         let generation = lane.generation
@@ -822,11 +826,20 @@ final class TranscriptRunner: @unchecked Sendable {
         defer { resultLock.unlock() }
         guard !closing, let lane = lanes[source] else { return }
         lane.generation += 1
+        lane.speechEnd = nil
         previews[source] = nil
         let generation = lane.generation
         lane.queue.async {
             self.run(lane, source: source, generation: generation) { try lane.stream.finish() }
         }
+    }
+
+    // Compare in the capture clock domain so delayed decoding cannot relight a silent input.
+    func isSpeaking(_ source: AudioSource, at time: Double) -> Bool {
+        resultLock.lock()
+        defer { resultLock.unlock() }
+        guard !closing, let end = lanes[source]?.speechEnd else { return false }
+        return time - end < 0.45
     }
 
     func finalizeInactive(at hostTime: Double) {
@@ -891,8 +904,8 @@ final class TranscriptRunner: @unchecked Sendable {
     func correct(_ segment: Segment, from chunks: [PCMChunk], language: MeetingLanguage) async throws -> Segment {
         let range = ASRBacklog(source: segment.source, start: segment.start, end: segment.end)
         let result = try await retranscribe(chunks, in: range, language: language)
-        guard !result.segments.isEmpty else { throw CaptureIssue("Không chép lại được đoạn nói từ bản ghi.") }
-        let text = result.segments.map(\.text).joined(separator: language == .japanese ? "" : " ")
+        guard !result.segments.isEmpty else { throw CaptureIssue(ui("Could not transcribe this recording again.", "Không chép lại được đoạn nói từ bản ghi.")) }
+        let text = result.segments.map(\.text).joined(separator: language == .japanese || language == .chinese ? "" : " ")
         return Segment(id: segment.id, source: segment.source, start: segment.start, end: segment.end,
                        text: text, language: language, languageConfidence: 1)
     }
@@ -928,7 +941,10 @@ final class TranscriptRunner: @unchecked Sendable {
             lane.queuedStarts[queuedID] = nil
             lane.capacity.signal()
         }
-        if generation == lane.generation && !lane.hasDroppedAudio { previews[source] = lane.stream.preview }
+        if generation == lane.generation && !lane.hasDroppedAudio {
+            previews[source] = lane.stream.preview
+            lane.speechEnd = failure == nil && lane.stream.hasSpeech ? lane.stream.lastSampleEnd : nil
+        }
         if let failure { issue = failure }
     }
 }

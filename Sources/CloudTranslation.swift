@@ -8,7 +8,7 @@ enum TranslationProvider: String, CaseIterable {
         case .hyMT: "HY-MT1.5-1.8B"
         case .free: "Google Translate Free"
         case .cloud: "Google Cloud"
-        case .off: "Tắt dịch"
+        case .off: ui("Translation off", "Tắt dịch")
         }
     }
 }
@@ -78,16 +78,16 @@ enum TranslationProblem: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .local: "HY-MT chưa dịch được câu này. Hãy thử lại hoặc chọn bộ dịch khác."
-        case .freeRejected: "Google Translate Free từ chối yêu cầu. Hãy thử lại sau hoặc chọn Google Cloud."
-        case .missingConfig: "Chọn tệp cấu hình Google Cloud Translation có trường apiKey."
-        case .transport: "Mất kết nối với Google. Khi có mạng, bấm Thử dịch lại."
-        case .invalidResponse: "Google trả về dữ liệu không hợp lệ."
+        case .local: ui("HY-MT could not translate this line. Retry or choose another provider.", "HY-MT chưa dịch được câu này. Hãy thử lại hoặc chọn bộ dịch khác.")
+        case .freeRejected: ui("Google Translate Free rejected the request. Try again later or use HY-MT.", "Google Translate Free từ chối yêu cầu. Thử lại sau hoặc chọn HY-MT.")
+        case .missingConfig: ui("Translation settings unavailable.", "Thiếu cấu hình dịch.")
+        case .transport: ui("Lost connection to Google. Retry when you're online.", "Mất kết nối với Google. Khi có mạng, bấm Thử dịch lại.")
+        case .invalidResponse: ui("Google returned invalid data.", "Google trả về dữ liệu không hợp lệ.")
         case .http(400, _), .http(401, _), .http(403, _):
-            "Google Cloud Translation từ chối yêu cầu. Kiểm tra API key và quyền Cloud Translation Basic."
+            ui("Google rejected the request. Check your API key.", "Google từ chối yêu cầu. Kiểm tra API key.")
         case .http(429, _):
-            "Google giới hạn tần suất yêu cầu (HTTP 429). Vui lòng thử lại sau."
-        case .http(let status, _): "Google trả về HTTP \(status)."
+            ui("Google rate limit reached (HTTP 429). Try again later.", "Google giới hạn tần suất yêu cầu (HTTP 429). Vui lòng thử lại sau.")
+        case .http(let status, _): ui("Google returned HTTP \(status).", "Google trả về HTTP \(status).")
         }
     }
 }
@@ -126,8 +126,8 @@ struct CloudTranslator {
             // Keep the transcript out of URLs, and never send Cloud credentials here.
             var endpoint = URLComponents(string: "https://translate.googleapis.com/translate_a/single")!
             endpoint.queryItems = [URLQueryItem(name: "client", value: "gtx"),
-                                   URLQueryItem(name: "sl", value: language.rawValue),
-                                   URLQueryItem(name: "tl", value: target.rawValue),
+                                   URLQueryItem(name: "sl", value: language == .chinese ? "zh-CN" : language.rawValue),
+                                   URLQueryItem(name: "tl", value: target == .chinese ? "zh-CN" : target.rawValue),
                                    URLQueryItem(name: "dt", value: "t")]
             guard let url = endpoint.url,
                   let escaped = text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {

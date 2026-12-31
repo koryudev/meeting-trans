@@ -53,9 +53,9 @@ struct TranscriptTurn: Identifiable {
     func status(in meeting: Meeting, model: MeetingModel) -> String? {
         guard let preview else { return transcriptStatus(segment, in: meeting, model: model) }
         if let error = segment.translationError { return error }
-        if segment.translation != nil { return "Bản dịch tạm" }
-        if segment.translationState == .pending { return "Đang dịch tạm" }
-        return preview.languageIsUncertain ? "Đang nhận diện ngôn ngữ" : "Đang chép lời"
+        if segment.translation != nil { return ui("Draft translation", "Bản dịch tạm") }
+        if segment.translationState == .pending { return ui("Translating preview", "Đang dịch tạm") }
+        return preview.languageIsUncertain ? ui("Detecting language", "Đang nhận diện ngôn ngữ") : ui("Transcribing", "Đang chép lời")
     }
 }
 
@@ -89,19 +89,19 @@ func transcriptTurns(in meeting: Meeting, model: MeetingModel) -> [TranscriptTur
 func transcriptStatus(_ segment: Segment, in meeting: Meeting, model: MeetingModel) -> String? {
     if segment.outputs != nil && segment.language == segment.targetLanguage { return nil }
     if let error = segment.translationError { return error }
-    if segment.translationState == .pending { return "Đang dịch" }
+    if segment.translationState == .pending { return ui("Translating", "Đang dịch") }
     if segment.languageIsUncertain {
-        return "Nhận diện chưa chắc chắn"
+        return ui("Low confidence", "Nhận diện chưa chắc chắn")
     }
     if let translation = segment.translation, !translation.isEmpty { return nil }
     if meeting.language(of: segment) == .vietnamese && segment.targetLanguage == nil {
         return model.waitsForReplyContext(segment, in: meeting)
-            ? "Đang chờ nhận dạng lượt trước" : "Đang chờ chọn ngôn ngữ đích"
+            ? ui("Waiting for previous speech", "Đang chờ nhận dạng lượt trước") : ui("Select a target language", "Đang chờ chọn ngôn ngữ đích")
     }
     switch segment.translationState {
-    case .missingConfig: return "Chưa cấu hình Google Cloud"
-    case .failed: return "Dịch chưa thành công"
-    default: return "Chưa có bản dịch"
+    case .missingConfig: return ui("Translation settings unavailable", "Thiếu cấu hình dịch.")
+    case .failed: return ui("Translation failed", "Dịch chưa thành công")
+    default: return ui("No translation yet", "Chưa có bản dịch")
     }
 }
 
@@ -145,8 +145,8 @@ struct TranscriptRow: View {
     let pair: String
     let isReply: Bool
     let isTemporary: Bool
+    let speaking: Bool
     let status: String?
-    var inHistory = false
     var action: Action?
     var correction: TranscriptCorrectionMenu?
 
@@ -171,20 +171,17 @@ struct TranscriptRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 5) {
-                if inHistory || segment.showSource {
-                    Text(segment.text)
-                    .font(.system(size: 15))
-                    .foregroundStyle(MeetingPalette.original)
-                    .padding(.vertical, 1)
+                Text(segment.text)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(speaking ? MeetingPalette.accent
+                                     : isReply ? MeetingPalette.reply : MeetingPalette.ink)
+                    .padding(.vertical, 2)
                     .textSelection(.enabled)
-                }
                 if let translation = segment.translation, !translation.isEmpty {
                     Text(translation)
-                        .font(.system(size: 19, weight: .semibold))
-                        .tracking(-0.2)
-                        .foregroundStyle(isTemporary ? MeetingPalette.accent
-                                         : isReply ? MeetingPalette.reply : MeetingPalette.ink)
-                        .padding(.vertical, 2)
+                        .font(.system(size: 15))
+                        .foregroundStyle(MeetingPalette.original)
+                        .padding(.vertical, 1)
                         .textSelection(.enabled)
                 }
                 if let status, !isTemporary {
@@ -199,12 +196,12 @@ struct TranscriptRow: View {
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            if isTemporary || action?.highlighted == true {
+            if speaking || action?.highlighted == true {
                 RoundedRectangle(cornerRadius: 12).fill(MeetingPalette.temporary)
             }
         }
         .overlay(alignment: .top) {
-            if !isTemporary && action?.highlighted != true { Rectangle().fill(MeetingPalette.divider).frame(height: 1) }
+            if !speaking && action?.highlighted != true { Rectangle().fill(MeetingPalette.divider).frame(height: 1) }
         }
     }
 
@@ -249,12 +246,12 @@ struct TranscriptView: View {
                     row(turn, in: meeting, isLive: isLive)
                 }
             } else if model.isLoadingHistory {
-                ProgressView("Đang mở lịch sử")
+                ProgressView(ui("Loading history", "Đang mở lịch sử"))
                     .padding(14)
             } else {
-                Text(isLive ? "Lời thoại sẽ hiện khi nhận dạng được tiếng nói."
-                     : meeting != nil ? "Cuộc họp này chưa có lời thoại."
-                     : "Bấm Bắt đầu để chép lời cuộc họp.")
+                Text(isLive ? ui("Captions will appear when speech is detected.", "Lời thoại sẽ hiện khi nhận dạng được tiếng nói.")
+                     : meeting != nil ? ui("This meeting has no transcript.", "Cuộc họp này chưa có lời thoại.")
+                     : ui("Click Start to transcribe your meeting.", "Bấm Bắt đầu để chép lời cuộc họp."))
                     .foregroundStyle(MeetingPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
@@ -266,15 +263,15 @@ struct TranscriptView: View {
     private func row(_ turn: TranscriptTurn, in meeting: Meeting, isLive: Bool) -> some View {
         let segment = turn.segment
         let isWaiting = segment.translationState == .pending
-        let source = segment.source == .desktop && meeting.mode.needsAppAudio ? "Teams" : segment.source.label
+        let source = segment.source == .desktop ? meeting.mode.desktopLabel : segment.source.label
         return TranscriptRow(
             segment: segment,
             source: source,
             pair: turn.pair(in: meeting),
             isReply: turn.language(in: meeting) == .vietnamese,
             isTemporary: turn.isProvisional || (isLive && isWaiting),
+            speaking: turn.isProvisional && model.speakingSources.contains(segment.source),
             status: turn.status(in: meeting, model: model),
-            inHistory: !isLive,
             action: turn.isProvisional ? nil : rowAction?(meeting, segment),
             correction: turn.offersCorrection
                 ? TranscriptCorrectionMenu(model: model, edits: edits, meetingID: meeting.id, segmentID: segment.id)
@@ -321,7 +318,7 @@ struct TranscriptEditFeedback: View {
 
     var body: some View {
         if edits.workingMeetingID == meetingID {
-            ProgressView("Đang chép lại…")
+            ProgressView(ui("Transcribing again…", "Đang chép lại…"))
                 .controlSize(.small).font(.caption)
         } else if let feedback = edits.feedback[meetingID] {
             HStack {
@@ -331,7 +328,7 @@ struct TranscriptEditFeedback: View {
                     Image(systemName: "xmark")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Đóng thông báo chép lại")
+                .accessibilityLabel(ui("Dismiss transcription notice", "Đóng thông báo chép lại"))
             }
         }
     }
@@ -344,7 +341,7 @@ struct TranscriptCorrectionMenu: View {
     let segmentID: UUID
 
     var body: some View {
-        Menu("Chép lại theo ngôn ngữ") {
+        Menu(ui("Retranscribe in another language", "Chép lại theo ngôn ngữ")) {
             TranscriptCorrectionActions(model: model, edits: edits, meetingID: meetingID, segmentID: segmentID)
         }
         .menuStyle(.borderlessButton)
@@ -364,7 +361,7 @@ struct TranscriptCorrectionActions: View {
             Button(language.label) {
                 edits.run(meetingID: meetingID) {
                     _ = try await model.correctTranscript(meeting: meetingID, segment: segmentID, language: language)
-                    return "Đã chép lại đoạn nói."
+                    return ui("Transcription updated.", "Đã chép lại đoạn nói.")
                 }
             }
         }
@@ -387,7 +384,7 @@ struct TranscriptBacklogActions: View {
             let label = "\(range.source.label) · \(timestamp(range.start))–\(timestamp(range.end))"
             Button(label) { replay(range) }
             if let context = nearbyAudio(for: range) {
-                Button("\(label) · Kèm âm thanh liền kề") { replay(range, using: context) }
+                Button(ui("\(label) · Include adjacent audio", "\(label) · Kèm âm thanh liền kề")) { replay(range, using: context) }
             }
         }
         .disabled(edits.isWorking || model.isBusy || model.isShuttingDown)
@@ -411,7 +408,7 @@ struct TranscriptBacklogActions: View {
     private func replay(_ range: ASRBacklog, using context: ASRBacklog? = nil) {
         edits.run(meetingID: meeting.id) {
             let recovered = try await model.backfillTranscription(meeting: meeting.id, range: range, using: context)
-            return recovered.isEmpty ? "Không nhận dạng được tiếng nói trong khoảng đã chép bù." : "Đã chép bù lời thoại."
+            return recovered.isEmpty ? ui("No speech detected in the recovered audio.", "Không nhận dạng được tiếng nói trong khoảng đã chép bù.") : ui("Missed audio transcribed.", "Đã chép bù lời thoại.")
         }
     }
 }
@@ -560,8 +557,8 @@ struct TranscriptScroll<Rows: View>: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(MeetingPalette.wave)
-                    .help("Trở về trực tiếp")
-                    .accessibilityLabel("Trở về trực tiếp")
+                    .help(ui("Back to live", "Trở về trực tiếp"))
+                    .accessibilityLabel(ui("Back to live", "Trở về trực tiếp"))
                     .padding(.bottom, 10)
                     .padding(.trailing, 5)
                 }

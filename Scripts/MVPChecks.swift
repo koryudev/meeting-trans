@@ -24,6 +24,8 @@ struct MVPChecks {
             guard (text == "A+B & C" && pair.contains("sl=en&tl=vi")) ||
                   (text == "Tiếng Việt" && pair.contains("sl=vi&tl=ja")) ||
                   (text == "テスト" && (pair.contains("sl=ja&tl=en") || pair.contains("sl=ja&tl=vi"))) ||
+                  (text == "你好" && pair.contains("sl=zh-CN&tl=ko")) ||
+                  (text == "안녕하세요" && pair.contains("sl=ko&tl=zh-CN")) ||
                   (text == "Hẹn gặp" && pair.contains("sl=vi&tl=en")) ||
                   text == "Can we start the meeting?" else { throw Failure("Unexpected free input") }
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -31,6 +33,9 @@ struct MVPChecks {
         }
         let model = MeetingModel(store: store, translator: translator, defaults: defaults,
                                  arguments: [], initialProvider: .free)
+        let toKorean = try await translator.translate("你好", from: .chinese, to: .korean, using: .free)
+        let toChinese = try await translator.translate("안녕하세요", from: .korean, to: .chinese, using: .free)
+        try check(toKorean == "Xin chào!" && toChinese == toKorean, "Free Chinese and Korean request codes")
         let sample = try await model.translateSample()
         try check(sample == "Xin chào!", "Joined response chunks")
         let meeting = Meeting(startedAt: Date(), language: .automatic, mode: .room)
@@ -55,9 +60,9 @@ struct MVPChecks {
         ]), meetingID: meeting.id)
         try await waitFor(.translated, in: model, segmentIndex: 3)
         let rows = model.showing!.segments
-        try check(rows[1].translation == "EN  Xin chào!\nVI  Xin chào!" && !rows[1].showSource &&
-                  rows[2].showSource && rows[2].targetLanguage == .english && !rows[3].showSource &&
-                  rows[4].showSource && !model.canRetryTranslation(rows[4], in: meeting), "Selectable output languages")
+        try check(rows[1].translation == "EN  Xin chào!\nVI  Xin chào!" && rows[1].text == "テスト" &&
+                  rows[2].text == "Hẹn gặp" && rows[2].targetLanguage == .english && rows[3].text == "A+B & C" &&
+                  rows[4].text == "Nguyên văn" && !model.canRetryTranslation(rows[4], in: meeting), "Selectable output languages")
         model.selectProvider(.cloud)
         do {
             _ = try await model.translateSample()
@@ -196,7 +201,7 @@ struct MVPChecks {
     @MainActor
     private static func lifecycleCheck(_ root: MeetingStore) async throws {
         let store = MeetingStore(folder: root.folder.appendingPathComponent("lifecycle"))
-        let resources = URL(fileURLWithPath: "build/Meeting Trans.app/Contents/Resources/TinyASR")
+        let resources = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR")
         let capture = FakeMeetingCapture()
         let notifications = NotificationCenter()
         let time = TestHostClock()
@@ -349,7 +354,7 @@ struct MVPChecks {
         try await waitForLifecycle { recorder.phase == .idle && !recorder.isBusy }
         let hardwareFailure = try await store.loadAsync().meetings.first { $0.id == hardwareID }
         try check(hardwareFailure?.state == .interrupted && hardwareFailure?.endedAt != nil
-                  && recorder.notice == "Nguồn thu âm đã dừng.",
+                  && recorder.notice == ui("Audio capture stopped.", "Nguồn thu âm đã dừng."),
                   "Unexpected capture stop safely persists an interrupted audio session")
 
         let unusable = root.folder.appendingPathComponent("unusable-lifecycle-store")
@@ -367,7 +372,7 @@ struct MVPChecks {
     @MainActor
     private static func recordedLifecycleCheck(_ root: MeetingStore) async throws {
         let store = MeetingStore(folder: root.folder.appendingPathComponent("recorded-lifecycle"))
-        let resources = URL(fileURLWithPath: "build/Meeting Trans.app/Contents/Resources/TinyASR")
+        let resources = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR")
         let capture = FakeMeetingCapture()
         let time = TestHostClock()
         let model = MeetingModel(store: store, arguments: ["--meeting-language", "en"],
@@ -449,6 +454,22 @@ struct MVPChecks {
                   && gaps.map(\.endMS) == [1000, 2000]
                   && gaps.map(\.reason) == ["appExited", "microphoneUnavailable"],
                   "Capture loss persists against the right epoch, with pause clipping and stale event rejection")
+        try check(history[0].mode == .application, "Default application capture persists")
+        model.mode = .system
+        time.value = 120
+        await model.start(capture: capture)
+        guard let systemID = model.activeMeeting, let systemPCM = capture.callbacks.last else {
+            throw Failure("No system recording callback")
+        }
+        systemPCM(tone(.desktop, at: 120))
+        systemPCM(tone(.microphone, at: 120))
+        time.value = 121
+        await model.stop()
+        let systemMeeting = try await reopened.loadAsync().meetings.first { $0.id == systemID }
+        let tracks = try reopened.audioChunks(meetingID: systemID)
+        try check(systemMeeting?.mode == .system && systemMeeting?.appBundle == nil
+                  && Set(tracks.map(\.source)) == [.desktop, .microphone], "System audio stores two tracks and no app binding")
+        print("PASS application and system mode SQLite metadata and two separate AAC tracks")
         print("PASS integrated SQLite, compressed AAC timelines, source gaps and archive file reads")
     }
 
@@ -477,6 +498,18 @@ struct MVPChecks {
             AppChoice(pid: pid, name: "Browser", bundle: bundle, bundleURL: url,
                       launchedAt: Date(timeIntervalSince1970: launch))
         }
+        try check(InputMode.selectable == [.application, .system, .room] && InputMode.application.requiresAppSelection
+                  && !InputMode.system.requiresAppSelection && InputMode.system.needsAppAudio, "Three capture choices")
+        let custom = app(50, bundle: "example.meeting")
+        try check(custom.supports(.application) && !custom.supports(.system), "Non-browser app eligibility")
+        let one = try AppAudioTap.Scope.application([AppAudioProcess(object: 41, pid: 50, isRunningOutput: true)]).makeDescription()
+        let all = try AppAudioTap.Scope.system.makeDescription()
+        try check(!one.isExclusive && one.processes == [41] && all.isExclusive && all.processes.isEmpty, "Core Audio scope isolation")
+        do {
+            _ = try AppAudioTap.Scope.application([]).makeDescription()
+            throw Failure("An empty application selection must never capture system audio")
+        } catch is CaptureIssue {}
+        print("PASS arbitrary app, explicit system mix and empty app rejection")
         let brave = app(10)
         let replacement = app(20)
         let second = app(30)
@@ -609,10 +642,47 @@ struct MVPChecks {
     }
 
     @MainActor
+    private static func independentLanguages(_ root: MeetingStore, resources: URL) async throws {
+        let store = MeetingStore(folder: root.folder.appendingPathComponent("input-languages"))
+        let capture = FakeMeetingCapture()
+        let time = TestHostClock()
+        let model = MeetingModel(store: store, arguments: ["--meeting-mode", "brave"],
+                                 modelDirectory: resources, now: { time.value })
+        model.selectLanguage(.english, on: .desktop)
+        model.selectLanguage(.vietnamese, on: .microphone)
+        try check(model.sourceSummary == "EN/VI", "Separate source choices")
+        await model.start(capture: capture)
+        guard let send = capture.callbacks.last else { throw Failure("No source callback") }
+        let desktop = try fixtureChunks(.english, source: .desktop, pts: 100)
+        let mic = try fixtureChunks(.vietnamese, source: .microphone, pts: 100)
+        for chunk in (desktop + mic).sorted(by: { $0.pts < $1.pts }) { send(chunk) }
+        time.value = 108
+        model.selectLanguage(.japanese, on: .microphone)
+        try check(model.sourceSummary == "EN/JA" && capture.starts == 1, "Switch only mic without restarting")
+        let next = try fixtureChunks(.japanese, source: .microphone, pts: 108)
+        let other = try fixtureChunks(.english, source: .desktop, pts: 108)
+        for chunk in (next + other).sorted(by: { $0.pts < $1.pts }) { send(chunk) }
+        time.value = 118
+        await model.stop()
+        let rows = try await store.loadAsync().meetings.first!.segments
+        let appRows = rows.filter { $0.source == .desktop }
+        let micRows = rows.filter { $0.source == .microphone }
+        try check(appRows.count >= 2 && appRows.allSatisfy { $0.language == .english && $0.languageConfidence == 1 }
+                  && micRows.first?.language == .vietnamese && micRows.last?.language == .japanese
+                  && micRows.allSatisfy { $0.languageConfidence == 1 }, "Per-source fixed language and switch")
+        model.selectLanguage(.automatic, on: .desktop)
+        try check(model.sourceSummary == "Auto/JA", "Auto applies only to desktop")
+        model.mode = .room
+        try check(model.recognitionMode == .japanese && model.sourceSummary == "JA", "Room follows microphone")
+        print("PASS separate EN/VI inputs, live mic switch to JA, independent auto and room mode")
+    }
+
+    @MainActor
     private static func macLiveCheck(_ store: MeetingStore) async throws {
         _ = NSApplication.shared
         try await microphoneFilterCheck()
         let resources = Bundle.main.resourceURL!.appendingPathComponent("TinyASR")
+        try await independentLanguages(store, resources: resources)
         let model = MeetingModel(store: store, arguments: ["--meeting-mode", "room"],
                                  initialProvider: .hyMT, modelDirectory: resources)
         model.selectOutputs([.english, .vietnamese])
@@ -646,9 +716,9 @@ struct MVPChecks {
         input.open(id: epoch, at: 0, clock: SessionClock(origin: 0))
         var pts = 0.0
         defer { HYTranslation.shared.stop() }
-        for language in [MeetingLanguage.english, .vietnamese, .japanese, .english] {
+        for language in [MeetingLanguage.english, .vietnamese, .japanese, .chinese, .korean, .english] {
             if pts > 0 && language == .english {
-                model.selectOutputs([.vietnamese])
+                model.selectOutputs([.chinese, .korean, .vietnamese])
                 runner.selectLanguage(.english, on: .microphone)
             }
             try feedFixture(language, frameCapacity: 1024) { samples, rate in
@@ -670,18 +740,21 @@ struct MVPChecks {
             }
             let row = model.showing!.segments.last!
             print("MAC", row.text, "=>", row.translation ?? row.translationError ?? "nil")
-            try check(row.translation != nil && row.showSource == model.outputs.contains(language), "Local captions")
+            try check(row.translation != nil && !row.text.isEmpty && row.outputs == model.outputs, "Local captions")
+            if language == .english && model.outputs.contains(.chinese) {
+                try check(["ZH  ", "KO  ", "VI  "].allSatisfy { row.translation!.contains($0) }, "Three local translations")
+            }
             if language == .japanese {
                 try check(row.translation!.contains("EN  ") && row.translation!.contains("VI  "), "Both local translations")
             }
         }
         await runner.finish()
         try await model.close(meeting.id)
-        print("PASS Mac live ASR, HY-MT and one/two language captions")
+        print("PASS Mac live ASR, HY-MT and one, two and three target languages")
     }
 
     private static func stereoSpeechCheck() async throws {
-        let url = URL(fileURLWithPath: "build/Meeting Trans.app/Contents/Resources/TinyASR")
+        let url = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR")
         let models = try TranscriptModels(mode: .automatic, directory: url)
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: "build/tones/vi.wav"))
         let format = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 2)!
@@ -1155,7 +1228,7 @@ struct MVPChecks {
                   "An explicit draft choice applies only to that request")
         await fake.finish(2)
         await offline.value
-        try check(model.draft.error?.contains("Mất kết nối") == true && model.draft.text == "Tôi sẽ thử lại",
+        try check(model.draft.error?.contains(ui("Lost connection", "Mất kết nối")) == true && model.draft.text == "Tôi sẽ thử lại",
                   "A network failure keeps the text available for retry")
         guard let disabled = model.translateDraft() else { throw Failure("Expected retry request") }
         try await fake.waitForRequests(4)
@@ -1497,7 +1570,7 @@ struct MVPChecks {
 
     private static func engineCheck() async throws {
         try check(MeetingLanguage(rawValue: "vi") == .vietnamese, "Decode Vietnamese")
-        let resources = URL(fileURLWithPath: "build/Meeting Trans.app/Contents/Resources/TinyASR")
+        let resources = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR")
         for language in MeetingLanguage.allCases {
             let model = try TinyASRModel(language: language, directory: resources)
             let runner = TranscriptRunner(models: .manual(model), origin: 150)
@@ -1522,6 +1595,10 @@ struct MVPChecks {
                 let text = segments.map(\.text).joined(separator: " ").lowercased()
                 let referenceLabel = "TinyASR recognized reference keywords for \(language.rawValue)/\(source.rawValue)"
                 switch language {
+                case .chinese:
+                    try check(text.contains("明天") || text.contains("会议"), referenceLabel + text)
+                case .korean:
+                    try check(text.contains("내일") || text.contains("회의"), referenceLabel + text)
                 case .japanese:
                     try check(["会議", "田中", "火曜日"].allSatisfy { text.contains($0) }, referenceLabel)
                 case .english:
@@ -1547,7 +1624,7 @@ struct MVPChecks {
     }
 
     private static func automaticCheck(_ store: MeetingStore) async throws {
-        let resources = URL(fileURLWithPath: "build/Meeting Trans.app/Contents/Resources/TinyASR")
+        let resources = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR")
         let models = try TranscriptModels(mode: .automatic, directory: resources)
         let runner = TranscriptRunner(models: models, origin: 150)
         var pts = 150.0
@@ -1583,6 +1660,7 @@ struct MVPChecks {
         }
         await runner.finish()
         try await pendingTimingCheck(models, store: store)
+        try await activityCheck(models)
         try await streamingCheck(models)
         try await longTurnCheck(models)
         try await endOfUtteranceCheck(models)
@@ -1639,6 +1717,36 @@ struct MVPChecks {
         let confidence = final.segments.first(where: { $0.language == .japanese })?.languageConfidence ?? 0
         print(String(format: "PASS real out-of-order ASR timing and persisted route (Japanese TinyLID confidence %.3f)",
                      confidence))
+    }
+
+    private static func activityCheck(_ models: TranscriptModels) async throws {
+        let runner = TranscriptRunner(models: models, origin: 0)
+        let time = 2.3
+        func speaking(_ source: AudioSource) -> Bool { runner.isSpeaking(source, at: time) }
+        try check(!speaking(.desktop) && !speaking(.microphone), "Idle sources stay neutral")
+        for source in [AudioSource.desktop, .microphone] {
+            let chunks = try fixtureChunks(source == .desktop ? .english : .vietnamese, source: source, pts: 0)
+            let pcm = chunks.flatMap(\.samples)
+            runner.receive(PCMChunk(source: source, rate: 48_000, pts: 0,
+                                    samples: Array(pcm.prefix(Int(time * 48_000)))))
+            for _ in 0..<200 {
+                if speaking(source) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try check(speaking(.desktop) && speaking(.microphone) == (source == .microphone),
+                      "Browser alone, then both overlapping voices")
+        }
+        try check(!runner.isSpeaking(.microphone, at: time + 0.6), "Stale speech expires without callbacks")
+        runner.receive(PCMChunk(source: .desktop, rate: 48_000, pts: time, samples: Array(repeating: 0, count: 23_040)))
+        for _ in 0..<200 {
+            if !speaking(.desktop) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try check(!speaking(.desktop) && speaking(.microphone), "Only mic remains after browser silence")
+        runner.finishSource(.microphone)
+        try check(!speaking(.microphone), "Lost microphone clears immediately")
+        await runner.finish()
+        print("PASS independent speech highlights for idle, browser, overlap, mic, silence and input loss")
     }
 
     private static func streamingCheck(_ models: TranscriptModels) async throws {
@@ -2220,7 +2328,7 @@ struct MVPChecks {
             let observedAttempts = await fake.attempts
             let row = model.showing?.segments.first
             try check(observedAttempts == attempts && row?.text == segment.text && row?.targetLanguage == target
-                      && row?.translationState == .local && model.notice?.contains("Không lưu được") == true, label)
+                      && row?.translationState == .local && model.notice?.contains(ui("Cannot save", "Không lưu được")) == true, label)
         }
 
         let incoming = Meeting(startedAt: Date(), language: .automatic, mode: .room)
@@ -2575,7 +2683,7 @@ struct MVPChecks {
             BEGIN SELECT RAISE(ABORT, 'reject translation result'); END
             """)
         await fake.reply(0, "First result")
-        try await waitFor(.failed, in: model, detail: "Không lưu")
+        try await waitFor(.failed, in: model, detail: ui("Cannot save", "Không lưu"))
         try db.execute("DROP TRIGGER reject_result")
         model.retryTranslation(meeting: meeting.id, segment: row.id)
         try await eventually("Completion write failure remains retryable") { await fake.requests.count == 2 }
@@ -3038,7 +3146,7 @@ private final class FakeMeetingCapture: MeetingCapture {
     func setMode(_ mode: InputMode) {}
 
     func canStart(_ mode: InputMode) -> Bool {
-        canChoose && (!mode.needsAppAudio || selectedApp?.supports(mode) == true)
+        canChoose && (!mode.requiresAppSelection || selectedApp?.supports(mode) == true)
     }
 
     func startAudioOnly(diagnostic: Bool, microphoneOnly: Bool, preview: Bool,

@@ -267,7 +267,7 @@ enum PlaybackChecks {
         let canceled = await transport.canceled
         try require(!canceled && model.canDeleteMeeting(target) && model.playback.catalog?.meetingID == target.id,
                     "A failed mark preserves playback and translation")
-        try require(model.notice?.contains("Không thể đánh dấu") == true, "The model surfaces a failed mark")
+        try require(model.notice?.contains(ui("Cannot mark", "Không thể đánh dấu")) == true, "The model surfaces a failed mark")
         print("PASS failed deletion mark preserves playback and releases the deferred translation response")
     }
 

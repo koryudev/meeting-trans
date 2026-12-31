@@ -58,7 +58,7 @@ final class AudioArchive: MeetingAudioArchive {
                     sent = true
                     return true
                 }
-                if notify { onFailure("Lỗi ghi âm (\(source.rawValue)): \(error.localizedDescription)") }
+                if notify { onFailure(ui("Recording error (\(source.rawValue)) · \(error.localizedDescription)", "Lỗi ghi âm (\(source.rawValue)): \(error.localizedDescription)")) }
             }
             return (source, writer)
         })
@@ -127,11 +127,11 @@ private enum AudioArchiveError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidPCM: "Dữ liệu PCM không hợp lệ."
-        case .closed: "Bản ghi âm đã đóng."
-        case .sequenceExhausted: "Đã hết số thứ tự tệp ghi âm."
-        case .overloaded: "Bộ ghi âm không theo kịp nguồn."
-        case .conversion: "Không thể chuyển đổi dữ liệu PCM."
+        case .invalidPCM: ui("Invalid PCM data.", "Dữ liệu PCM không hợp lệ.")
+        case .closed: ui("The recording has already closed.", "Bản ghi âm đã đóng.")
+        case .sequenceExhausted: ui("Recording file sequence limit reached.", "Đã hết số thứ tự tệp ghi âm.")
+        case .overloaded: ui("The recorder cannot keep up with incoming audio.", "Bộ ghi âm không theo kịp nguồn.")
+        case .conversion: ui("Cannot convert PCM audio.", "Không thể chuyển đổi dữ liệu PCM.")
         case .writer(let message): message
         }
     }

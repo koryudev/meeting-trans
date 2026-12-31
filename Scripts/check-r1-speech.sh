@@ -16,7 +16,7 @@ tiny="$PWD/build/tinyasr"
 library="$tiny/upstream/target/release/libtinyasr.a"
 resources="$PWD/build/Meeting Trans.app/Contents/Resources/TinyASR"
 for required in "$tiny/module/module.modulemap" "$tiny/module/tinyasr.h" "$tiny/module/tinylid.h" \
-    "$library" "$resources/"{ja.tzf,en-es-it-pt.tzf,vi.tzf,silero_vad.onnx,tinylid.bin}; do
+    "$library" "$resources/"{ja.tzf,en-es-it-pt.tzf,vi.tzf,zh.tzf,ko.tzf,silero_vad.onnx,tinylid.bin}; do
     if [[ ! -s "$required" ]]; then
         printf 'Missing local build artifact: %s\nRun Scripts/build.sh with local TinyASR artifacts first.\n' "$required" >&2
         exit 1

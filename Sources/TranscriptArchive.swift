@@ -6,7 +6,7 @@ enum TranscriptArchive {
         guard range.start.isFinite, range.end.isFinite, range.start >= 0, range.end > range.start,
               let firstMS = Int64(exactly: (range.start * 1_000).rounded(.down)),
               let lastMS = Int64(exactly: (range.end * 1_000).rounded(.up)) else {
-            throw CaptureIssue("Khoảng thời gian chép lại không hợp lệ.")
+            throw CaptureIssue(ui("Invalid transcription time range.", "Khoảng thời gian chép lại không hợp lệ."))
         }
         let decode = Task.detached(priority: .utility) {
             let rows = try store.audioChunks(meetingID: meetingID, source: range.source, overlapping: firstMS..<lastMS)
@@ -37,7 +37,7 @@ enum TranscriptArchive {
               let firstFrame = Int64(exactly: (max(0, range.start - start) * rate).rounded(.down)),
               let endFrame = Int64(exactly: (max(0, end - start) * rate).rounded(.up)),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_096) else {
-            throw CaptureIssue("Không đọc được định dạng âm thanh lưu trữ.")
+            throw CaptureIssue(ui("Cannot read the recorded audio format.", "Không đọc được định dạng âm thanh lưu trữ."))
         }
         let stop = min(file.length, endFrame)
         guard firstFrame < stop else { return }

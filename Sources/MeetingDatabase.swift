@@ -11,10 +11,10 @@ enum MeetingStorageError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sqlite(let message): return message
-        case .unsupportedSchema(let version): return "Phiên bản lịch sử không được hỗ trợ (\(version))."
-        case .invalidData(let field): return "Dữ liệu lịch sử không hợp lệ (\(field))."
-        case .unavailableMeeting(let id): return "Phiên \(id) không còn khả dụng."
-        case .unsafePath(let url): return "Đường dẫn lưu trữ không hợp lệ (\(url.path))."
+        case .unsupportedSchema(let version): return ui("Unsupported history version (\(version)).", "Phiên bản lịch sử không được hỗ trợ (\(version)).")
+        case .invalidData(let field): return ui("Invalid history data (\(field)).", "Dữ liệu lịch sử không hợp lệ (\(field)).")
+        case .unavailableMeeting(let id): return ui("Meeting \(id) is no longer available.", "Phiên \(id) không còn khả dụng.")
+        case .unsafePath(let url): return ui("Invalid storage path · \(url.path)", "Đường dẫn lưu trữ không hợp lệ (\(url.path)).")
         }
     }
 }
@@ -69,7 +69,7 @@ final class MeetingDatabase {
         let result = sqlite3_open_v2(url.path, &handle,
                                      SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nil)
         guard result == SQLITE_OK, let handle else {
-            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "Không mở được SQLite."
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? ui("Cannot open SQLite.", "Không mở được SQLite.")
             sqlite3_close(handle)
             throw MeetingStorageError.sqlite(message)
         }
@@ -79,7 +79,7 @@ final class MeetingDatabase {
         let version = try query("PRAGMA user_version") { $0.int(0) }.first ?? 0
         guard version <= 4 else { throw MeetingStorageError.unsupportedSchema(version) }
         guard try query("PRAGMA journal_mode = WAL", map: { $0.string(0) }).first == "wal" else {
-            throw MeetingStorageError.sqlite("Không bật được SQLite WAL.")
+            throw MeetingStorageError.sqlite(ui("Cannot enable SQLite WAL.", "Không bật được SQLite WAL."))
         }
         if version < 4 {
             try transaction {

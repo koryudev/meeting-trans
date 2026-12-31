@@ -36,27 +36,29 @@ To try a sentence without opening the microphone, click **Dịch thử**. The in
 
 ## During a call
 
-| Where you are | Choose | What gets recorded |
-| --- | --- | --- |
-| Teams in a browser | Teams Web | The selected browser, including other audible tabs, and your mic |
-| Teams in the Mac app | Teams Desktop | Teams and your mic |
-| In the same room | Họp trực tiếp | Your Mac’s selected microphone |
+The macOS source build after v0.3.0 defaults to English. Use the globe in the sidebar to switch to Vietnamese. Open **Auto → EN + VI** and set **Source language** independently for the selected app or system audio and your microphone. Each defaults to Auto. For example, **EN/VI** means English from the app and Vietnamese from the mic. Use **Translate to** to select any combination of English, Vietnamese, Japanese, Chinese and Korean.
+
+| Audio source | What gets recorded |
+| --- | --- |
+| Application + mic | One running app and the microphone. Pick the app directly from **Audio source** in the sidebar. The list updates when apps open or close. A browser can include audio from other tabs. |
+| System audio + mic | All system output, including notifications and other apps, plus the microphone. |
+| Mic only | The default microphone only. |
 
 Get permission to record. Grant microphone access and, for online meetings, system audio access when macOS asks. Click **Bắt đầu** to start and **Dừng** to finish.
 
-**Auto → EN + VI** lets you select one or more caption languages. **Lọc mic** reduces microphone noise before recording and transcription. Meeting audio from the selected app stays unfiltered.
+**Auto → EN + VI** lets you select one or more caption languages. **Lọc mic** reduces microphone noise before recording and transcription. App and system audio stay unfiltered. If a selected app closes, Meeting Trans never switches to system audio automatically.
 
 **Mở nổi** hides the main window and puts the captions above your meeting window. Switch between a subtitle strip and a conversation view. Scroll up to reread a line, then use the down arrow to catch up.
 
 <p align="center"><img src="docs/subtitles.png" width="680" alt="A Vietnamese sentence translated into English in the floating subtitle strip."></p>
 
-**Soạn câu trả lời** translates a typed draft into the last language you heard from the other side. You can also pick Japanese or English yourself. You decide what to send. Spoken replies are recorded like any other speech.
+**Soạn câu trả lời** translates a typed draft into the last language you heard from the other side. You can also pick Japanese, English, Chinese or Korean yourself. You decide what to send. Spoken replies are recorded like any other speech.
 
 ## What stays on your Mac?
 
 [TinyASR](https://github.com/dkaraush/tinyasr) transcribes speech. [HY-MT1.5-1.8B](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF) translates it locally through [llama.cpp](https://github.com/ggml-org/llama.cpp). Recordings and transcripts live in `~/Library/Application Support/Meeting Trans/`. Typed drafts stay out of meeting history.
 
-If you choose Google Translate Free or Google Cloud, the text to translate goes to Google, including interim captions and drafts you submit for translation. Audio stays local. The free endpoint is unofficial and can be rate limited. Cloud requires your own key and may incur charges.
+If you choose Google Translate Free, the text to translate goes to Google, including interim captions and drafts you submit for translation. Audio stays local. The free endpoint is unofficial and can be rate limited.
 
 The demo uses synthetic voices and an illustrated call. The transcript, translations and replay controls come from the Mac app. Check names, dates and numbers against the recording before acting on them.
 

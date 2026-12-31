@@ -2,14 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tiny="$PWD/build/tinyasr"
-resources="build/Meeting Trans.app/Contents/Resources/TinyASR"
+resources="${MEETING_APP_PATH:-build/Meeting Trans.app}/Contents/Resources/TinyASR"
 if [[ ! -s "$tiny/module/tinyasr.h" || ! -s "$tiny/module/tinylid.h" || ! -s "$tiny/module/module.modulemap" ||
       ! -s "$tiny/upstream/target/release/libtinyasr.a" ||
-      ! -s "$resources/ja.tzf" || ! -s "$resources/en-es-it-pt.tzf" || ! -s "$resources/vi.tzf" ||
+      ! -s "$resources/ja.tzf" || ! -s "$resources/en-es-it-pt.tzf" || ! -s "$resources/vi.tzf" || ! -s "$resources/zh.tzf" || ! -s "$resources/ko.tzf" ||
       ! -s "$resources/silero_vad.onnx" || ! -s "$resources/tinylid.bin" ]]; then
     ./Scripts/build.sh
 fi
-if [[ ! -s build/tones/ja.wav || ! -s build/tones/en.wav || ! -s build/tones/vi.wav ]]; then
+if [[ ! -s build/tones/ja.wav || ! -s build/tones/en.wav || ! -s build/tones/vi.wav || ! -s build/tones/zh.wav || ! -s build/tones/ko.wav ]]; then
     ./Scripts/speech-fixtures.sh
 fi
 inputs=()

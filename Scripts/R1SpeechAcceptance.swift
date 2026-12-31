@@ -86,7 +86,7 @@ private struct Phrase {
             guard phrases[id] == nil else { throw CheckFailure("Duplicate fixture ID: \(id)") }
             phrases[id] = Phrase(id: id, language: language, text: String(fields[2]))
         }
-        for language in MeetingLanguage.allCases {
+        for language in [MeetingLanguage.japanese, .english, .vietnamese] {
             let expected = Set((1...20).map { language.rawValue + String(format: "%02d", $0) })
             let group = phrases.values.filter { $0.language == language }
             let distinct = Set(group.map { tokens($0.text, japanese: language == .japanese) })
@@ -335,7 +335,7 @@ private func summarize(_ results: [ScenarioResult]) -> Bool {
     var passed = true
     for group in ["clean", "noise", "overlap"] {
         let scenarios = results.filter { $0.group == group }
-        for language in MeetingLanguage.allCases {
+        for language in [MeetingLanguage.japanese, .english, .vietnamese] {
             let trials = scenarios.flatMap(\.trials).filter { $0.expected == language.rawValue }
             let correct = trials.filter { $0.classified == $0.expected }.count
             let unknown = trials.filter { $0.classified == "unknown" }.count

@@ -15,6 +15,6 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>Meeting Trans uses your microphone to transcribe your speech during meetings.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Meeting Trans transcribes meeting audio from the app you select.</string>
+    <string>Meeting Trans transcribes audio from the selected app or all system audio, depending on your choice.</string>
 </dict>
 </plist>

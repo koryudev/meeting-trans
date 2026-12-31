@@ -4,24 +4,77 @@ struct TranslationOptions: View {
     @ObservedObject var model: MeetingModel
 
     var body: some View {
-        Picker("Dịch văn bản", selection: Binding(get: { model.provider }, set: model.selectProvider)) {
-            ForEach(TranslationProvider.allCases, id: \.self) { provider in
+        Picker(ui("Translation provider", "Dịch văn bản"), selection: Binding(get: { model.provider }, set: model.selectProvider)) {
+            ForEach([TranslationProvider.hyMT, .free, .off], id: \.self) { provider in
                 Text(provider.title).tag(provider)
             }
         }
         .pickerStyle(.inline)
-        if model.provider == .cloud {
-            Button(model.configPath == nil ? "Chọn cấu hình Google…" : "Đổi cấu hình Google…",
-                   action: model.chooseConfig)
-        }
         if model.provider == .hyMT {
-            Text("Dịch trên máy · Không gửi lời họp lên mạng")
+            Text(ui("On-device translation · Speech stays on your Mac", "Dịch trên máy · Không gửi lời họp lên mạng"))
         } else if model.translationEnabled {
-            Text("Gửi văn bản tới Google, giữ âm thanh trên máy")
+            Text(ui("Text goes to Google. Audio stays on this Mac.", "Gửi văn bản tới Google, giữ âm thanh trên máy"))
         }
         Divider()
-        Toggle("Khử nhiễu mic", isOn: $model.denoiseMicrophone)
-        Toggle("Tự động cuộn", isOn: $model.autoScroll)
+        Toggle(ui("Microphone noise reduction", "Khử nhiễu mic"), isOn: $model.denoiseMicrophone)
+        Toggle(ui("Auto-scroll", "Tự động cuộn"), isOn: $model.autoScroll)
+    }
+}
+
+private func destinationSummary(_ outputs: [MeetingLanguage], separator: String) -> String {
+    guard !outputs.isEmpty else { return "Auto" }
+    let first = outputs.prefix(2).map { $0.rawValue.uppercased() }.joined(separator: separator)
+    return outputs.count > 2 ? "\(first) +\(outputs.count - 2)" : first
+}
+
+private extension MeetingLanguageMode {
+    var code: String { fixedLanguage?.rawValue.uppercased() ?? "Auto" }
+}
+
+extension MeetingModel {
+    var sourceSummary: String {
+        guard mode.needsAppAudio, language != microphoneLanguage else { return recognitionMode.code }
+        return "\(language.code)/\(microphoneLanguage.code)"
+    }
+
+    func sourceDescription(appName: String? = nil) -> String {
+        let mic = ui("Mic", "Micro") + " · " + microphoneLanguage.code
+        guard mode.needsAppAudio else { return mic }
+        let title = appName ?? inputTitle(.desktop)
+        return title + " · " + language.code + "    " + mic
+    }
+
+    func inputTitle(_ source: AudioSource) -> String {
+        if source == .microphone { return ui("Mic", "Micro") }
+        return mode.desktopLabel
+    }
+}
+
+private struct SourceLanguagePicker: View {
+    @ObservedObject var model: MeetingModel
+    let source: AudioSource
+    var compact = false
+
+    var body: some View {
+        let title = model.inputTitle(source)
+        let selection = Binding(get: { model.sourceLanguage(source) },
+                                set: { model.selectLanguage($0, on: source) })
+        let picker = Picker(title, selection: selection) {
+            ForEach([MeetingLanguageMode.automatic, .english, .vietnamese, .japanese, .chinese, .korean]) { mode in
+                Text(compact && mode != .automatic ? mode.label : mode.code).tag(mode)
+            }
+        }
+        if compact {
+            Menu(title + " · " + selection.wrappedValue.code) {
+                picker.pickerStyle(.inline).labelsHidden()
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(title, systemImage: source == .microphone ? "mic" : "macwindow")
+                    .font(.system(size: 12)).foregroundStyle(MeetingPalette.muted)
+                picker.labelsHidden().pickerStyle(.segmented).accessibilityLabel(title)
+            }
+        }
     }
 }
 
@@ -30,16 +83,19 @@ struct CaptionLanguages: View {
     var body: some View {
         HStack(spacing: 4) {
             Menu {
-                ForEach(MeetingLanguageMode.allCases) { language in
-                    Button(language.label) { model.selectLanguage(language) }
+                Section(ui("Source language", "Ngôn ngữ nguồn")) {
+                    if model.mode.needsAppAudio {
+                        SourceLanguagePicker(model: model, source: .desktop, compact: true)
+                    }
+                    SourceLanguagePicker(model: model, source: .microphone, compact: true)
                 }
             } label: {
-                Text(model.recognitionMode.fixedLanguage?.rawValue.uppercased() ?? "Auto")
+                Text(model.sourceSummary)
             }
-            .help(model.mode == .room ? "Ngôn ngữ micro" : "Ngôn ngữ của ứng dụng họp · Micro tự nhận diện")
+            .help(model.sourceDescription())
             Text("→")
             Menu {
-                ForEach([MeetingLanguage.english, .vietnamese, .japanese]) { language in
+                ForEach([MeetingLanguage.english, .vietnamese, .japanese, .chinese, .korean]) { language in
                     Toggle(language.label, isOn: Binding(
                         get: { model.outputs.contains(language) },
                         set: { selected in
@@ -50,11 +106,11 @@ struct CaptionLanguages: View {
                     .disabled(model.outputs == [language])
                 }
                 Divider()
-                Button("Tự động theo lượt trả lời") { model.selectOutputs([]) }
+                Button(ui("Auto by conversation", "Tự động theo lượt trả lời")) { model.selectOutputs([]) }
             } label: {
-                Text(model.outputs.isEmpty ? "Auto" : model.outputs.map { $0.rawValue.uppercased() }.joined(separator: ", "))
+                Text(destinationSummary(model.outputs, separator: ", "))
             }
-            .help("Chọn một hoặc nhiều ngôn ngữ hiển thị")
+            .help(ui("Choose one or more translation languages", "Chọn một hoặc nhiều ngôn ngữ hiển thị"))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
@@ -66,11 +122,11 @@ struct CaptionLanguages: View {
 struct CaptionPicker: View {
     @ObservedObject var model: MeetingModel
     @State private var expanded = false
-    private let choices: [MeetingLanguage] = [.english, .vietnamese, .japanese]
+    private let choices: [MeetingLanguage] = [.english, .vietnamese, .japanese, .chinese, .korean]
 
-    private var source: String { model.recognitionMode.fixedLanguage?.rawValue.uppercased() ?? "Auto" }
+    private var source: String { model.sourceSummary }
     private var destinations: String {
-        model.outputs.isEmpty ? "Auto" : model.outputs.map { $0.rawValue.uppercased() }.joined(separator: " + ")
+        destinationSummary(model.outputs, separator: " + ")
     }
 
     var body: some View {
@@ -90,20 +146,18 @@ struct CaptionPicker: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Chọn tiếng gốc và các ngôn ngữ hiển thị")
-        .accessibilityLabel("Ngôn ngữ · \(source) sang \(destinations)")
+        .help(model.sourceDescription())
+        .accessibilityLabel(ui("Languages · \(source) to \(destinations)", "Ngôn ngữ · \(source) sang \(destinations)"))
         .disabled(model.isBusy)
         .popover(isPresented: $expanded, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(model.mode == .room ? "Ngôn ngữ micro" : "Ngôn ngữ ứng dụng họp").fontWeight(.semibold)
-                Picker("Tiếng gốc", selection: Binding(get: { model.recognitionMode }, set: model.selectLanguage)) {
-                    Text("Auto").tag(MeetingLanguageMode.automatic)
-                    ForEach([MeetingLanguageMode.english, .vietnamese, .japanese]) { mode in
-                        Text(mode.rawValue.uppercased()).tag(mode)
-                    }
-                }.labelsHidden().pickerStyle(.segmented)
+                Text(ui("Source language", "Ngôn ngữ nguồn")).fontWeight(.semibold)
+                if model.mode.needsAppAudio {
+                    SourceLanguagePicker(model: model, source: .desktop)
+                }
+                SourceLanguagePicker(model: model, source: .microphone)
                 Divider().padding(.vertical, 3)
-                Text("Hiển thị").fontWeight(.semibold)
+                Text(ui("Translate to", "Dịch sang")).fontWeight(.semibold)
                 HStack(spacing: 6) {
                     ForEach(choices) { lang in
                         let active = model.outputs.contains(lang)
@@ -122,14 +176,14 @@ struct CaptionPicker: View {
                         .buttonStyle(.plain)
                         .disabled(model.outputs == [lang])
                         .accessibilityLabel(lang.label)
-                        .accessibilityValue(active ? "Đã chọn" : "Chưa chọn")
+                        .accessibilityValue(active ? ui("Selected", "Đã chọn") : ui("Not selected", "Chưa chọn"))
                     }
                 }
                 Button { model.selectOutputs([]) } label: {
-                    Label("Tự động theo lượt trả lời", systemImage: model.outputs.isEmpty ? "checkmark.circle.fill" : "circle")
+                    Label(ui("Auto by conversation", "Tự động theo lượt trả lời"), systemImage: model.outputs.isEmpty ? "checkmark.circle.fill" : "circle")
                 }.buttonStyle(.plain).foregroundStyle(model.outputs.isEmpty ? MeetingPalette.accent : MeetingPalette.muted)
             }
-            .padding(16).frame(width: 272).preferredColorScheme(.light)
+            .padding(16).frame(width: 356).preferredColorScheme(.light)
         }
     }
 }
