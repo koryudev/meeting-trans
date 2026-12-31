@@ -44,7 +44,7 @@
       </ComboBox>
       <Button Content="↓  Tải ngôn ngữ" Click="ManageLanguages"/>
       <CheckBox Name="Translate" Content="Dịch bằng HY-MT"/>
-      <Button Name="Download" Content="↓  Tải HY-MT" Click="DownloadModel" ToolTip="Tải HY-MT1.5-1.8B của Tencent từ Hugging Face (1,13 GB) để dịch trên máy."/>
+      <Button Name="Download" Content="↓  Tải HY-MT · 1,13 GB" Click="DownloadModel" ToolTip="Tải HY-MT1.5-1.8B của Tencent từ Hugging Face (1,13 GB) để dịch trên máy."/>
      </WrapPanel>
      <TextBlock Name="Privacy" Foreground="#626A88" TextWrapping="Wrap" Margin="0,7,0,2"/>
     </StackPanel>

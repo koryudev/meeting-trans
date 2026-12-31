@@ -95,6 +95,9 @@ static class Checks
         quiet[12600] = 0.5f;
         if (Utterances.ShouldEnd(quiet,12800,12800) || !Utterances.ShouldEnd(quiet,20480,20480))
             throw new Exception("Speech onset guard failed.");
+        var manager=new LanguageWindow();
+        manager.Measure(new Size(510,600)); manager.Arrange(new Rect(0,0,510,600));
+        manager.Close();
         var testRoot=Environment.GetEnvironmentVariable("MEETING_TEST_MODELS")!;
         var catalog=SpeechCatalog.Current;
         if (catalog.Active(testRoot).Length!=0 || catalog.Languages.Length!=34)
@@ -105,6 +108,10 @@ static class Checks
         catalog.Select(testRoot,"es",true);
         if (!catalog.Active(testRoot).SequenceEqual(new[]{"es"}) || catalog.Missing(testRoot,catalog.Language("it")).Length!=0)
             throw new Exception("Shared pack activated unselected languages");
+        catalog.Select(testRoot,"it",true);
+        catalog.Select(testRoot,"es",false);
+        if (!catalog.Active(testRoot).SequenceEqual(new[]{"it"}))
+            throw new Exception("Turning off Spanish removed the Italian pack");
         using (var model = new Gipformer(testRoot)) {
             var result = model.Start(new float[16000]);
             if (result == null || !result.Wait(10000) || result.Result != "")
