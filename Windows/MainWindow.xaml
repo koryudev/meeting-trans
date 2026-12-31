@@ -1,0 +1,99 @@
+<Window x:Class="MeetingTrans.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Meeting Trans" Width="1120" Height="760" MinWidth="990" MinHeight="635" WindowStartupLocation="CenterScreen"
+ FontFamily="Segoe UI" FontSize="14" Foreground="#20243A" Background="White" Closing="OnClosing">
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <DockPanel Background="#1C2038" LastChildFill="True">
+   <StackPanel DockPanel.Dock="Top" Margin="16,26,16,8">
+    <StackPanel Orientation="Horizontal" Margin="0,0,0,26">
+     <Image Source="MeetingTrans.ico" Width="38" Height="38"/>
+     <TextBlock Text="Meeting Trans" Foreground="White" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" Margin="7,0,0,0"/>
+    </StackPanel>
+    <Button Content="＋  Cuộc họp mới" Click="NewMeeting" x:Name="New" Background="#393E66" Foreground="White" Margin="0,0,0,26"/>
+    <TextBlock Text="LỊCH SỬ" Foreground="#AEB6DA" FontSize="12" FontWeight="Bold" Margin="6,0,0,8"/>
+   </StackPanel>
+   <TextBlock DockPanel.Dock="Bottom" Foreground="#C7CDE4" Margin="22,16" Text="●   Xử lý trên máy"/>
+   <ListBox x:Name="History" SelectionChanged="OpenHistory" BorderThickness="0" Margin="12,0" Background="Transparent" Foreground="White" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+    <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+     <Setter Property="Padding" Value="10,10"/>
+     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+      <Border x:Name="Box" Padding="{TemplateBinding Padding}" CornerRadius="7"><ContentPresenter/></Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="#282E50"/></Trigger>
+       <Trigger Property="IsSelected" Value="True"><Setter TargetName="Box" Property="Background" Value="#393E66"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></Setter.Value></Setter>
+    </Style></ListBox.ItemContainerStyle>
+   </ListBox>
+  </DockPanel>
+  <Grid Grid.Column="1" Margin="26,22,26,20">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <StackPanel>
+    <DockPanel>
+     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+      <TextBlock Name="Clock" Foreground="#CF3955" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+      <Button Name="FloatButton" Click="FloatClick" Content="▣   Mở nổi"/>
+     </StackPanel>
+     <TextBlock Name="Heading" FontSize="24" FontWeight="Bold" Text="Cuộc họp mới" VerticalAlignment="Center"/>
+    </DockPanel>
+    <StackPanel Name="Setup" Margin="0,16,0,4">
+     <WrapPanel>
+      <ComboBox Name="Source" SelectedIndex="0" SelectionChanged="OnSourceChange">
+       <ComboBoxItem>Chỉ micro</ComboBoxItem><ComboBoxItem>Âm thanh máy + micro</ComboBoxItem><ComboBoxItem>Chỉ âm thanh máy</ComboBoxItem>
+      </ComboBox>
+      <CheckBox Name="Filter" Content="Khử nhiễu mic" IsChecked="True" ToolTip="Lọc micro trước khi lưu và chép lời. Không thay đổi tiếng máy tính."/>
+      <CheckBox Name="Translate" Content="Dịch bằng HY-MT" IsChecked="True"/>
+     </WrapPanel>
+     <TextBlock Name="Privacy" Foreground="#626A88" TextWrapping="Wrap" Margin="0,7,0,2"/>
+    </StackPanel>
+    <DockPanel Margin="0,10,0,10">
+     <CheckBox DockPanel.Dock="Right" Name="Follow" IsChecked="True" Content="Tự cuộn" Checked="ResumeScroll"/>
+     <TextBlock Name="Status" Foreground="#515C81" TextWrapping="Wrap"/>
+    </DockPanel>
+    <Separator Background="#E2E4EF"/>
+   </StackPanel>
+   <Grid Grid.Row="1">
+    <ScrollViewer Name="Feed" VerticalScrollBarVisibility="Auto" ScrollChanged="Scrolled" Padding="0,6,10,8">
+     <StackPanel Name="Rows"/>
+    </ScrollViewer>
+    <StackPanel Name="Intro" VerticalAlignment="Center" HorizontalAlignment="Center">
+     <Image Source="MeetingTrans.ico" Width="76" Height="76"/>
+     <TextBlock Text="Nhật, Anh và Việt" FontWeight="SemiBold" FontSize="22" HorizontalAlignment="Center" Margin="0,12,0,6"/>
+     <TextBlock Text="Bấm Bắt đầu để ghi âm và tự nhận diện ngôn ngữ." Foreground="#667092" HorizontalAlignment="Center"/>
+     <Button Content="Dịch thử một câu" Name="Sample" Click="Test" HorizontalAlignment="Center" Margin="0,18,0,0"/>
+    </StackPanel>
+   </Grid>
+   <StackPanel Grid.Row="2">
+    <Separator Background="#E2E4EF" Margin="0,5,0,12"/>
+    <StackPanel Name="Composer" Visibility="Collapsed">
+     <DockPanel Margin="0,0,0,8">
+      <Button Content="Dịch" Click="DraftClick" DockPanel.Dock="Right"/>
+      <TextBox Name="Draft" TextChanged="DraftChanged" Padding="9" MaxLength="1200" ToolTip="Gõ câu trả lời bằng tiếng Việt. Bản nháp không được lưu."/>
+     </DockPanel>
+     <DockPanel Margin="0,0,0,10">
+      <Button Content="Sao chép" Click="Copy" DockPanel.Dock="Right"/>
+      <TextBox Name="Reply" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Padding="6" Foreground="#087969" MaxHeight="75" VerticalScrollBarVisibility="Auto"/>
+     </DockPanel>
+    </StackPanel>
+    <DockPanel Name="Controls">
+     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+      <Button Name="Pause" Content="Tạm dừng" Click="TogglePause" Visibility="Collapsed"/>
+      <Button Name="StartStop" Content="▶   Bắt đầu" Click="Record" Background="#5344DB" Foreground="White" Padding="20,10"/>
+     </StackPanel>
+     <WrapPanel>
+      <ComboBox Name="Target" SelectedIndex="0" SelectionChanged="TargetChanged" VerticalAlignment="Center">
+       <ComboBoxItem>Trả lời · Tự động</ComboBoxItem><ComboBoxItem>Trả lời · Tiếng Nhật</ComboBoxItem><ComboBoxItem>Trả lời · Tiếng Anh</ComboBoxItem>
+      </ComboBox>
+      <Button Name="Compose" Content="Soạn câu trả lời" Click="ComposeClick" Visibility="Collapsed"/>
+     </WrapPanel>
+    </DockPanel>
+    <WrapPanel Name="Replay" Visibility="Collapsed">
+     <Button Content="▶  Phát cuộc họp" Click="PlayAll"/>
+     <Button Content="Dừng phát" Click="StopPlay"/>
+     <Button Content="Xuất văn bản" Click="Export"/>
+     <Button Content="Xóa cuộc họp" Click="Delete" Background="#FFF1F3" Foreground="#BD2840"/>
+    </WrapPanel>
+   </StackPanel>
+  </Grid>
+ </Grid>
+</Window>

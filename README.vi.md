@@ -1,6 +1,6 @@
 # Meeting Trans
 
-[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [English](README.md)
+[Xem clip giới thiệu 14 giây](docs/demo.mp4) · [Bản thử nghiệm Windows x64](Windows/README.md) · [English](README.md)
 
 Clip minh họa một cuộc họp bằng giọng tổng hợp. Chữ và bản dịch được ghi lại từ ứng dụng.
 

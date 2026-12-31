@@ -7,7 +7,7 @@ Live captions, replies and replay on your Mac. Works offline by default.</p>
 
 ![A question in Japanese, an answer in English, a Vietnamese reply and a recording you can replay.](docs/demo.gif)
 
-<p align="center"><a href="docs/demo.mp4">Watch the 14-second demo</a> · <a href="README.vi.md">Hướng dẫn tiếng Việt</a></p>
+<p align="center"><a href="docs/demo.mp4">Watch the 14-second demo</a> · <a href="Windows/README.md">Windows x64 preview</a> · <a href="README.vi.md">Hướng dẫn tiếng Việt</a></p>
 
 Someone asks in Japanese if Friday still works for the release. A teammate answers in English. You want to check exactly what they said before you reply.
 

@@ -1,0 +1,17 @@
+# Meeting Trans · Windows x64
+
+Dùng Windows 10 hoặc 11 trên máy Intel hoặc AMD 64-bit. Tải **Meeting-Trans-Windows-x64** từ mục Artifacts của [bản dựng thành công](https://github.com/koryudev/meeting-trans/actions/workflows/windows.yml) khi đăng nhập GitHub. Giải nén toàn bộ rồi mở **MeetingTrans.exe**. Giữ nguyên thư mục runtime và các DLL đi kèm. Bản thử nghiệm chưa ký số.
+
+1. Thử dịch câu mẫu để tải mô hình khi có mạng. TinyASR, TinyLID và HY-MT1.5-1.8B chạy trên máy sau khi tải. Ứng dụng kiểm tra SHA-256 và lưu mô hình trong `%LOCALAPPDATA%\MeetingTrans\Models`.
+2. Chọn micro, tiếng máy tính hoặc cả hai. Nguồn máy tính thu toàn bộ đầu ra mặc định của Windows, kể cả thông báo. Nên dùng tai nghe và xin phép trước khi ghi.
+3. **Khử nhiễu mic** mặc định bật. Bộ lọc giảm tiếng ù và nền đều trước khi ghi WAV và chép lời từ mic. Tiếng máy tính và các bản ghi cũ được giữ nguyên. Nếu giọng nhỏ bị mờ, tắt tùy chọn này trước khi bắt đầu. Bộ lọc không tách giọng người nói khác.
+4. Bắt đầu phiên và mở cửa sổ nổi để xem phụ đề hoặc hội thoại. Tiếng Nhật và Anh được dịch sang tiếng Việt. Chọn Nhật hoặc Anh khi trả lời bằng tiếng Việt nếu chưa có ngữ cảnh.
+5. Dừng để lưu. Mở lịch sử để nghe lại hoặc xuất văn bản. Tệp WAV theo nguồn và transcript JSON nằm trong `%LOCALAPPDATA%\MeetingTrans\Meetings`. Mỗi nguồn dùng khoảng 115 MB/giờ.
+
+Bản Windows hiện dùng dịch cục bộ, chưa có lựa chọn Google hoặc thu riêng một ứng dụng như bản Mac. Nếu không thu được, kiểm tra quyền micro cho ứng dụng desktop và thiết bị mặc định của Windows. Dùng đầu vào từ 16 kHz trở lên.
+
+## Tự dựng
+
+Cần PowerShell 7.4+, Git, .NET 10 SDK, Rust stable MSVC x64 và Visual Studio C++ Build Tools. Chạy `pwsh -File Windows/build.ps1` từ gốc repo. Dùng thư mục dist mới cho mỗi lần dựng. Script kiểm tra khởi động, DLL TinyASR, chuyển đổi tần số và bộ lọc bằng tín hiệu tổng hợp.
+
+Thư viện [NAudio](https://github.com/naudio/NAudio), [TinyASR](https://github.com/dkaraush/tinyasr) và [llama.cpp](https://github.com/ggml-org/llama.cpp) có giấy phép kèm gói. Xem điều khoản mô hình tại [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) và [Tencent HY-MT](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF).
