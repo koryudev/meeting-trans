@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         }
     }
     void OnSourceChange(object sender,SelectionChangedEventArgs e) { if (Filter!=null && Privacy!=null) UpdatePrivacy(); }
+    internal bool DenoiseMicrophone => Source.SelectedIndex is 0 or 1 && Filter.IsChecked==true;
     void UpdatePrivacy()
     {
         Filter.IsEnabled=Source.SelectedIndex!=2;
@@ -96,14 +97,14 @@ public partial class MainWindow : Window
             if (!await Prepare(Translate.IsChecked==true)) return;
             Status.Text="Đang nạp TinyASR…";
             speech??=await Task.Run(()=>new Speech(LocalData.Models));
-            if (closing) return;
+            if (closing || closeRequested) return;
             Reset();
             folder=Path.Combine(LocalData.Meetings,$"{DateTime.Now:yyyyMMdd-HHmmss}_{Guid.NewGuid():N}");
             Directory.CreateDirectory(folder);
             Save();
             if (saveFailed) return;
             var current=folder;
-            recording=new Recording(folder,speech,Filter.IsEnabled && Filter.IsChecked==true,
+            recording=new Recording(folder,speech,DenoiseMicrophone,
                 turn=>Dispatcher.InvokeAsync(()=>AddTurn(turn)),
                 msg=>Dispatcher.InvokeAsync(async ()=>{
                     if (current!=folder) return;
@@ -114,7 +115,7 @@ public partial class MainWindow : Window
             Setup.Visibility=Intro.Visibility=Visibility.Collapsed;
             Heading.Text="Cuộc họp đang diễn ra";
             Status.Text="Đang nghe · "+((ComboBoxItem)Source.SelectedItem).Content+
-                (Filter.IsEnabled && Filter.IsChecked==true ? " · Khử nhiễu mic" : "");
+                (DenoiseMicrophone ? " · Khử nhiễu mic" : "");
             StartStop.Content="■  Dừng và lưu";
             Compose.Visibility=ShowIf(Translate.IsChecked==true);
             Pause.Visibility=Visibility.Visible;

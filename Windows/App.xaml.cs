@@ -17,6 +17,14 @@ public partial class App : Application
                 ShutdownMode=ShutdownMode.OnExplicitShutdown;
                 var window=new MainWindow();
                 window.Measure(new Size(1120,760)); window.Arrange(new Rect(0,0,1120,760));
+                window.Setup.IsEnabled=false;
+                for (int index=0;index<3;index++) {
+                    window.Source.SelectedIndex=index;
+                    if (window.DenoiseMicrophone!=(index!=2)) throw new Exception("Incorrect microphone filter during startup");
+                }
+                window.Source.SelectedIndex=1;
+                window.Filter.IsChecked=false;
+                if (window.DenoiseMicrophone) throw new Exception("Disabled microphone filter active");
                 var panel=new Overlay();
                 panel.Render([new Turn(0,16000,"Micro","ja","おはようございます"){Translation="Chào buổi sáng"}]);
                 Checks.Run();
@@ -81,6 +89,26 @@ static class Checks
         output.AddRange(filter.Finish());
         if (input.Length!=output.Count || output.Skip(16000).Average(x=>x*x)>=input.Skip(16000).Average(x=>x*x)*.55)
             throw new Exception("Mic noise attenuation or duration failed.");
+        var temp=Directory.CreateTempSubdirectory("MeetingTrans-Test");
+        try {
+            foreach (var (source,enabled) in new[]{(Recording.Mic,true),(Recording.Desktop,true),(Recording.Mic,false)}) {
+                var received=new List<float>();
+                using (var track=new Recording.Track(temp.FullName,source,enabled,(time,pcm)=>{
+                    if(time!=received.Count) throw new Exception("ASR timeline drift");
+                    received.AddRange(pcm);
+                },()=>{})) {
+                    foreach(var block in input.Chunk(1037)) track.Push(new(source,track.Position+block.Length,block));
+                    track.Flush();
+                }
+                if (!received.SequenceEqual(source==Recording.Mic && enabled ? output : input.AsEnumerable()))
+                    throw new Exception("Unexpected ASR signal on "+source);
+                using var wav=new NAudio.Wave.WaveFileReader(Path.Combine(temp.FullName,source+".wav"));
+                if (wav.Length!=2*input.Length) throw new Exception("WAV duration mismatch");
+                using var reader=new BinaryReader(wav);
+                foreach(float x in received)
+                    if(Math.Abs(reader.ReadInt16()/32768f-x)>.0001f) throw new Exception("WAV differs from ASR signal");
+            }
+        } finally { temp.Delete(true); }
         var converter=new Downmix(48000,2,true);
         var frames=Enumerable.Range(0,30).Sum(_=>converter.Convert(new byte[1024*8],1024*8).Length);
         if (frames!=10240) throw new Exception("Resampling drift");

@@ -17,7 +17,7 @@ record Turn(long Start,long End,string Source,string Language,string Text,bool F
 sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> result,Action<string> failed)
 {
     public const string Mic="Micro", Desktop="Máy tính";
-    readonly record struct Packet(string Source,long End,float[] Samples);
+    internal readonly record struct Packet(string Source,long End,float[] Samples);
     readonly Channel<Packet> input = Channel.CreateBounded<Packet>(512);
     readonly List<WasapiCapture> devices = [];
     readonly object sync = new();
@@ -92,8 +92,12 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
     async Task Process(bool microphone,bool desktop)
     {
         try {
-            using var mic=microphone ? new Track(folder,Mic,speech,result,denoise) : null;
-            using var pc=desktop ? new Track(folder,Desktop,speech,result) : null;
+            Track Open(string name) {
+                var turns=new Utterances(speech,(a,b,l,t,final)=>result(new(a,b,name,l,t,final)));
+                return new Track(folder,name,denoise,turns.Add,turns.Flush);
+            }
+            using var mic=microphone ? Open(Mic) : null;
+            using var pc=desktop ? Open(Desktop) : null;
             await foreach (var item in input.Reader.ReadAllAsync()) {
                 if (item.Source=="idle") { if (pc!=null && item.End-pc.Position>16000) pc.Flush(); continue; }
                 if (item.Source=="") { mic?.Flush(); pc?.Flush(); continue; }
@@ -105,12 +109,11 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
         } catch(Exception ex) { Fail(ex.Message); }
     }
 
-    sealed class Track(string folder,string name,Speech speech,Action<Turn> result,bool denoise=false) : IDisposable
+    internal sealed class Track(string folder,string name,bool denoise,Action<long,float[]> recognize,Action flushRecognition) : IDisposable
     {
         MicrophoneFilter? filter=MicrophoneFilter.ForTrack(name==Mic,denoise);
         long decoded;
         readonly WaveFileWriter file=new(Path.Combine(folder,name+".wav"),new WaveFormat(16000,16,1));
-        readonly Utterances turns=new(speech,(a,b,l,t,final)=>result(new(a,b,name,l,t,final)));
         readonly byte[] zero=new byte[32000];
         long lastFlush;
         public long Position {get;private set;}
@@ -135,7 +138,7 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
         {
             if (pcm.Length==0) return;
             file.WriteSamples(pcm,0,pcm.Length);
-            turns.Add(decoded,pcm);
+            recognize(decoded,pcm);
             decoded+=pcm.Length;
         }
         public void Flush() {
@@ -143,7 +146,7 @@ sealed class Recording(string folder,Speech speech,bool denoise,Action<Turn> res
                 Write(filter.Finish());
                 filter=new();
             }
-            turns.Flush(); file.Flush(); decoded=Position;
+            flushRecognition(); file.Flush(); decoded=Position;
         }
         public void Dispose() => file.Dispose();
     }
