@@ -15,8 +15,9 @@ protocol MeetingCapture: AnyObject {
 
     func setMode(_ mode: InputMode)
     func canStart(_ mode: InputMode) -> Bool
-    func startAudioOnly(diagnostic: Bool, microphoneOnly: Bool, preview: Bool,
+    func startAudioOnly(diagnostic: Bool, microphoneOnly: Bool, preview: Bool, mutedSources: Set<AudioSource>,
                         speech: ((PCMChunk) -> Void)?, onGap: ((CaptureGapEvent) -> Void)?) async
+    func setMuted(_ muted: Bool, source: AudioSource)
     func stop() async
 }
 
@@ -41,7 +42,12 @@ final class MeetingModel: ObservableObject {
     func selectLanguage(_ value: MeetingLanguageMode, on source: AudioSource) {
         guard !isBusy, value != sourceLanguage(source) else { return }
         if source == .microphone { microphoneLanguage = value } else { language = value }
+        defaults.set(value.rawValue, forKey: "asrLanguage.\(source.rawValue)")
         runner?.selectLanguage(value.fixedLanguage, on: source)
+        if previews.contains(where: { $0.source == source }) {
+            previews.removeAll { $0.source == source }
+            refreshPreviewTranslations()
+        }
     }
 
     func selectOutputs(_ value: [MeetingLanguage]) {
@@ -55,6 +61,9 @@ final class MeetingModel: ObservableObject {
         }
     }
     @Published private(set) var provider: TranslationProvider = .off
+    @Published private(set) var hyMTInstalled: Bool
+    @Published private(set) var hyMTDownload: Task<Void, Never>?
+    @Published private(set) var hyMTDownloadError: String?
     @Published var autoScroll = true
     @Published var denoiseMicrophone = true {
         didSet {
@@ -66,9 +75,27 @@ final class MeetingModel: ObservableObject {
     var translationEnabled: Bool { provider != .off }
 
     func selectProvider(_ value: TranslationProvider) {
-        guard !isShuttingDown else { return }
+        guard !isShuttingDown, value != .hyMT || hyMTInstalled else { return }
         defaults.set(value.rawValue, forKey: "translationProvider")
         changeProvider(value)
+    }
+
+    func downloadHYMT(using download: @escaping @Sendable () async throws -> Void = { try await HYModel.download() }) {
+        guard !isShuttingDown, !hyMTInstalled, hyMTDownload == nil else { return }
+        let previous = provider
+        hyMTDownloadError = nil
+        hyMTDownload = Task { [weak self] in
+            defer { self?.hyMTDownload = nil }
+            do {
+                try Task.checkCancellation()
+                try await download()
+                guard let self else { return }
+                hyMTInstalled = true
+                if !Task.isCancelled, provider == previous { selectProvider(.hyMT) }
+            } catch {
+                if !Task.isCancelled { self?.hyMTDownloadError = error.localizedDescription }
+            }
+        }
     }
 
     private func changeProvider(_ value: TranslationProvider) {
@@ -104,6 +131,11 @@ final class MeetingModel: ObservableObject {
         didSet { if phase != .recording { speakingSources = [] } }
     }
     @Published private(set) var speakingSources: Set<AudioSource> = []
+    @Published private(set) var mutedSources: Set<AudioSource> = []
+
+    var allSourcesMuted: Bool {
+        mutedSources.contains(.microphone) && (!mode.needsAppAudio || mutedSources.contains(.desktop))
+    }
     @Published private(set) var isBusy = false {
         didSet { updatePlaybackLock() }
     }
@@ -222,6 +254,7 @@ final class MeetingModel: ObservableObject {
     init(store: MeetingStore = .local(), translator: CloudTranslator = .init(),
          defaults: UserDefaults = .standard, arguments: [String] = ProcessInfo.processInfo.arguments,
          initialProvider: TranslationProvider = .off,
+         hyMTInstalled: Bool = HYModel.installed,
          playbackAudio: (any MeetingPlaybackRendering)? = nil,
          modelDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("TinyASR", isDirectory: true),
          now: @escaping () -> Double = AudioHostClock.now,
@@ -230,11 +263,14 @@ final class MeetingModel: ObservableObject {
          translationClock: TranslationClock = .continuous(),
          archiveReader: TranscriptArchiveReader? = nil,
          archiveModels: @escaping @Sendable () async throws -> TranscriptModels = { try await MeetingModel.loadTranscriptModels() }) {
-        provider = initialProvider
+        self.hyMTInstalled = hyMTInstalled
+        provider = initialProvider == .hyMT && !hyMTInstalled ? .off : initialProvider
         self.store = store
         playback = MeetingPlayback(store: store, audio: playbackAudio)
         self.translator = translator
         self.defaults = defaults
+        language = defaults.string(forKey: "asrLanguage.desktop").flatMap(MeetingLanguageMode.init(rawValue:)) ?? .automatic
+        microphoneLanguage = defaults.string(forKey: "asrLanguage.microphone").flatMap(MeetingLanguageMode.init(rawValue:)) ?? .automatic
         denoiseMicrophone = defaults.object(forKey: "denoiseMicrophone") as? Bool ?? true
         self.modelDirectory = modelDirectory
         self.now = now
@@ -342,8 +378,9 @@ final class MeetingModel: ObservableObject {
             }
             self.archive = archive
             try checkPreparation()
-            let runner = TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: mode == .room ? nil : meeting.language.fixedLanguage)
-            if let fixed = microphoneLanguage.fixedLanguage { runner.selectLanguage(fixed, on: .microphone) }
+            let runner = TranscriptRunner(models: models, origin: 0,
+                                          fixedDesktopLanguage: mode == .room ? nil : meeting.language.fixedLanguage,
+                                          fixedMicrophoneLanguage: microphoneLanguage.fixedLanguage)
             let audioInput = SessionAudioInput(denoise: denoiseMicrophone) { chunk in
                 archive?.receive(chunk)
                 runner.receive(chunk)
@@ -375,6 +412,23 @@ final class MeetingModel: ObservableObject {
             resetSession()
             notice = problems.joined(separator: "\n")
         }
+    }
+
+    func toggleSource(_ source: AudioSource) {
+        guard phase == .recording || phase == .paused, !isBusy, !isShuttingDown,
+              let sessionCapture, let audioInput, let runner, let id = activeMeeting,
+              source == .microphone || mode.needsAppAudio else { return }
+        let mute = !mutedSources.contains(source)
+        if mute { mutedSources.insert(source) } else { mutedSources.remove(source) }
+        guard phase == .recording else { return }
+
+        // Change admission before closing or reopening the device. The other lane keeps its clock.
+        audioInput.setMuted(mute, source: source, at: now())
+        if mute {
+            runner.finishSource(source)
+            collect(runner, meetingID: id)
+        }
+        sessionCapture.setMuted(mute, source: source)
     }
 
     func pause() async {
@@ -467,11 +521,12 @@ final class MeetingModel: ObservableObject {
     private func openCapture(_ capture: any MeetingCapture, input: SessionAudioInput,
                              mode: InputMode) async throws -> UUID {
         capture.setMode(mode)
-        guard capture.canStart(mode) else {
+        guard mutedSources.contains(.desktop) || capture.canStart(mode) else {
             throw CaptureIssue(ui("Select an available audio source and try again.", "Chọn nguồn thu âm đang khả dụng rồi thử lại."))
         }
         let epoch = UUID()
         await capture.startAudioOnly(diagnostic: false, microphoneOnly: !mode.needsAppAudio, preview: false,
+                                     mutedSources: mutedSources,
                                      speech: { chunk in input.receive(chunk, epochID: epoch) },
                                      onGap: { [weak self] event in self?.receiveGap(event, epoch: epoch) })
         guard capture.phase == .running else {
@@ -558,7 +613,7 @@ final class MeetingModel: ObservableObject {
             // Idle and teardown timestamps can extend outside the admitted epoch.
             clock.milliseconds(at: min(max(time, hostTime), self?.gapCutoff ?? .infinity))
         }, write: { [weak self] gap in self?.persistGap(gap, meetingID: meetingID) })
-        input.open(id: epoch, at: time, clock: clock)
+        input.open(id: epoch, at: time, clock: clock, mutedSources: mutedSources)
     }
 
     private func receiveGap(_ event: CaptureGapEvent, epoch: UUID) {
@@ -602,6 +657,7 @@ final class MeetingModel: ObservableObject {
         sessionFailure = nil
         sessionCapture = nil
         audioInput = nil
+        mutedSources = []
         archive = nil
         runner = nil
         clock = nil
@@ -801,7 +857,8 @@ final class MeetingModel: ObservableObject {
             backfillsInProgress[id]?.remove(range)
             if backfillsInProgress[id]?.isEmpty == true { backfillsInProgress[id] = nil }
         }
-        let window = context ?? range
+        var window = context ?? range
+        window.recognitionMode = range.recognitionMode
         guard window.source == range.source, window.start <= range.start, window.end >= range.end else {
             throw CaptureIssue(ui("Include the entire missed audio range from the same source.", "Khoảng chép bù phải bao gồm toàn bộ phần âm thanh bị bỏ qua của đúng nguồn."))
         }
@@ -850,8 +907,10 @@ final class MeetingModel: ObservableObject {
             throw CaptureIssue(ui("Not enough recorded audio for the requested interval.", "Âm thanh lưu trữ chưa đủ cho khoảng cần chép lại."))
         }
         let models = try await archiveModels()
-        let fixed = meeting.mode == .room ? nil : meeting.language.fixedLanguage
-        return (TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: fixed), chunks)
+        let fixed = meeting.language.fixedLanguage
+        return (TranscriptRunner(models: models, origin: 0,
+                                 fixedDesktopLanguage: meeting.mode == .room ? nil : fixed,
+                                 fixedMicrophoneLanguage: meeting.mode == .room ? fixed : nil), chunks)
     }
 
     private func saveArchiveEdit(meetingID id: UUID, replacement: [Segment], removing: Set<UUID>,
@@ -1249,6 +1308,7 @@ final class MeetingModel: ObservableObject {
     func shutdown(capture: CaptureModel?) async -> Bool {
         guard !isShuttingDown else { return false }
         isShuttingDown = true
+        hyMTDownload?.cancel()
         updatePlaybackLock()
         clearDraft()
         let previousProvider = provider
@@ -1333,7 +1393,7 @@ extension MeetingModel {
                 self.draft.result = text
             case .failure(let error):
                 if (error as? TranslationProblem) == .transport {
-                    self.draft.error = ui("Lost connection to Google. Click Translate when you're online again.", "Mất kết nối với Google. Khi có mạng, bấm Dịch để thử lại.")
+                    self.draft.error = ui("Lost connection to Google. Press Enter when you're online again.", "Mất kết nối với Google. Khi có mạng, nhấn Enter để thử lại.")
                 } else {
                     self.draft.error = error.localizedDescription
                 }

@@ -25,6 +25,9 @@ verification_store="$(mktemp -d "$PWD/build/mvp-check-store.XXXXXX")"
 playback_store="$(mktemp -d "$PWD/build/playback-check-store.XXXXXX")"
 trap 'rm -rf "$playback_store" "$archive_store" "$verification_store"' EXIT
 build/archive-checks "$archive_store"
+if [[ -x "$resources/../Gipformer/meeting-gipformer" ]]; then
+    build/mvp-checks gipformer "$verification_store"
+fi
 build/mvp-checks engine "$verification_store"
 build/mvp-checks cloud "$verification_store"
 build/mvp-checks reopen "$verification_store"

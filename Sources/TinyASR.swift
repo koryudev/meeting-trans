@@ -290,6 +290,7 @@ struct ASRBacklog: Hashable, Sendable {
     let source: AudioSource
     let start: Double
     let end: Double
+    var recognitionMode: MeetingLanguageMode?
 }
 
 struct PCMTranscription: Sendable {
@@ -326,6 +327,8 @@ private final class StreamingSource {
         let start: Double
         let preRoll: [Float]
         var samples: [Float] = []
+        var activeFrames = 0
+        var strong = false
         var quiet = 0
         var tooLong = false
         var interrupted = false
@@ -346,11 +349,13 @@ private final class StreamingSource {
         var tracksBrief = false
         var leadingFrames = 0
         var briefOpen: [ASREvent.Word] = []
+        var vietnamesePass: Gipformer.Request?
     }
 
     private let source: AudioSource
     private let models: TranscriptModels
-    fileprivate var fixed: MeetingLanguage?
+    private let gipformer: Gipformer?
+    private(set) var fixed: MeetingLanguage?
     private let origin: Double
     private let exact: Bool
     private var inputRate: Double?
@@ -368,9 +373,10 @@ private final class StreamingSource {
     private(set) var lastSampleEnd: Double?
 
     init(source: AudioSource, models: TranscriptModels, fixed: MeetingLanguage?, origin: Double, after: Double = 0,
-         exact: Bool = false) {
+         exact: Bool = false, gipformer: Gipformer? = nil) {
         self.source = source
         self.models = models
+        self.gipformer = gipformer
         self.fixed = fixed
         self.origin = origin
         self.exact = exact
@@ -379,6 +385,24 @@ private final class StreamingSource {
 
     var preview: LiveUtterance? { turn?.line }
     var processedThrough: Double? { lastSampleEnd.map { max(0, $0 - origin) } }
+
+    func selectLanguage(_ language: MeetingLanguage?) throws {
+        guard fixed != language else { return }
+        // Pin an open Auto turn using the audio already buffered for this source.
+        // Finishing it first would save the previous guess and split the sentence.
+        if fixed == nil, language != nil {
+            fixed = language
+            if var current = turn {
+                turn = nil
+                current.briefOpen.removeAll()
+                try updateDecoder(&current, newFrames: [], finishing: false)
+                turn = current
+            }
+        } else {
+            defer { fixed = language }
+            try finish()
+        }
+    }
 
     func drain() -> PCMTranscription {
         defer { result = PCMTranscription() }
@@ -473,6 +497,16 @@ private final class StreamingSource {
         current.quiet = hasSpeech ? 0 : current.quiet + frames.count
         if hasSpeech { current.voiced += frames.count }
         try updateDecoder(&current, newFrames: frames, finishing: false)
+        // Start the offline pass while TinyASR is still streaming the pause.
+        // Even a quiet new syllable invalidates this speculative result.
+        if let gipformer, !exact, current.line.language == .vietnamese {
+            if current.vietnamesePass != nil && (hasSpeech || frames.contains { abs($0) > 0.003 }) {
+                current.vietnamesePass = nil
+            }
+            if current.quiet == 3_200 && !current.completed {
+                current.vietnamesePass = gipformer.submit(current.samples[...])
+            }
+        }
         turn = current
 
         if current.samples.count >= Self.forceSplit || (!exact && (current.completed || current.quiet >= Self.pause)) {
@@ -486,7 +520,9 @@ private final class StreamingSource {
         } else if !exact && current.samples.count >= Self.splitAfter, let boundary = current.lastWord {
             let cut = Int((boundary * Self.rate).rounded(.up))
             if cut >= Int(13.5 * Self.rate), cut <= current.samples.count {
-                emit(current)
+                // The suffix belongs to the next turn, even if a full pass was in flight.
+                let pass = current.line.language == .vietnamese ? gipformer?.submit(current.samples[..<cut]) : nil
+                emit(current, vietnamesePass: pass, frameCount: cut)
                 let rest = Array(current.samples.dropFirst(cut))
                 if !rest.isEmpty {
                     let start = current.line.end - Double(rest.count) / Self.rate
@@ -502,7 +538,12 @@ private final class StreamingSource {
     }
 
     private func finishAtBoundary() throws {
-        if try !finishBrief() { try finishTurn() }
+        // A quiet sentence can have only one loud syllable. Prefer the full
+        // VAD turn over a shorter energy-based candidate when both exist.
+        let line = turn?.line
+        let count = result.segments.count
+        try finishTurn()
+        if result.segments.count == count { try finishBrief(reusing: line) }
     }
 
     private func resetVAD() {
@@ -515,12 +556,16 @@ private final class StreamingSource {
 
     private func observeBrief(_ frames: [Float]) {
         let energy = frames.reduce(Float.zero) { $0 + $1 * $1 }
-        let active = energy >= Float(frames.count) * 0.018 * 0.018
+        let strong = energy >= Float(frames.count) * 0.018 * 0.018
+        let quietMic = source == .microphone && (fixed ?? models.manualLanguage) != nil
+        let active = strong || (quietMic && energy >= Float(frames.count) * 0.006 * 0.006)
         if brief == nil && active {
             brief = BriefCandidate(start: nextFrameTime, preRoll: Array(preRoll.suffix(Self.vadStride)))
         }
         guard var candidate = brief else { return }
         candidate.quiet = active ? 0 : candidate.quiet + frames.count
+        if active { candidate.activeFrames += frames.count }
+        candidate.strong = candidate.strong || strong
         if !candidate.tooLong {
             if candidate.quiet >= Self.vadStride { candidate.interrupted = true }
             candidate.samples += frames
@@ -532,19 +577,19 @@ private final class StreamingSource {
         brief = candidate
     }
 
-    private func finishBrief() throws -> Bool {
-        guard let candidate = brief else { return false }
+    private func finishBrief(reusing previous: LiveUtterance?) throws {
+        guard let candidate = brief else { return }
         brief = nil
-        guard !candidate.tooLong else { return false }
+        // Require at least 80 ms of signal at the quieter mic threshold.
+        guard !candidate.tooLong, candidate.strong || candidate.activeFrames >= Self.vadStride else { return }
         let useful = Array(candidate.samples.dropLast(candidate.quiet))
-        guard useful.count >= Self.block * 2 else { return false }
+        guard useful.count >= Self.block * 2 else { return }
         let input = candidate.preRoll + useful
-        guard let language = fixed ?? models.manualLanguage ?? models.detector.detectBriefSpeech(input) else { return false }
+        guard let language = fixed ?? models.manualLanguage ?? models.detector.detectBriefSpeech(input) else { return }
         let lead = 2_400
         let end = candidate.start + Double(useful.count) / Self.rate
         let start = candidate.start - Double(lead + candidate.preRoll.count) / Self.rate
-        let previous = turn
-        var line = previous?.line ?? makeLine(start: start, end: end)
+        var line = previous ?? makeLine(start: start, end: end)
         line.end = max(line.start, end)
         line.committed = []
         line.open = []
@@ -553,12 +598,8 @@ private final class StreamingSource {
                            samples: [Float](repeating: 0, count: lead) + input, ungated: true, leadingFrames: lead)
         current.line.setLanguage(language, uncertain: fixed == nil && models.manualLanguage == nil)
         current.probability = current.line.languageIsUncertain ? 0 : 1
-        let count = result.segments.count
         turn = current
         try finishTurn()
-        if result.segments.count != count { return true }
-        turn = previous
-        return false
     }
 
     private func makeLine(start: Double, end: Double) -> LiveUtterance {
@@ -609,6 +650,8 @@ private final class StreamingSource {
         guard let selection else { return }
         current.line.setLanguage(selection, uncertain: uncertain)
         if current.decoder == nil || current.decoder?.language != selection {
+            current.vietnamesePass = nil
+            if selection == .vietnamese { gipformer?.prepare() }
             current.firstWord = nil
             current.lastWord = nil
             current.completed = false
@@ -649,6 +692,8 @@ private final class StreamingSource {
         guard var current = turn else { return }
         turn = nil
         try updateDecoder(&current, newFrames: [], finishing: true)
+        let pass = current.line.language == .vietnamese
+            ? current.vietnamesePass ?? gipformer?.submit(current.samples[...]) : nil
         if let decoder = current.decoder, let language = current.line.language {
             if needsBriefContext(current) {
                 // Give the native decoder trailing context without extending the PCM interval.
@@ -664,17 +709,22 @@ private final class StreamingSource {
                 apply([ASREvent(type: "commit", words: words)], to: &current, language: language)
             }
         }
-        emit(current)
+        emit(current, vietnamesePass: pass, frameCount: current.samples.count)
     }
 
     private func needsBriefContext(_ turn: Turn) -> Bool {
         turn.ungated || (exact && turn.samples.count - turn.leadingFrames < 4_000)
     }
 
-    private func emit(_ current: Turn) {
-        let text = current.line.committed.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let first = current.firstWord, first.isFinite,
-              let last = current.lastWord, last.isFinite else { return }
+    private func emit(_ current: Turn, vietnamesePass: Gipformer.Request?, frameCount: Int) {
+        let tiny = current.line.committed.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep the existing evidence requirement for sub-second energy-only
+        // candidates. A VAD-confirmed utterance can survive an empty TinyASR pass.
+        guard !tiny.isEmpty || (!current.ungated && current.voiced > 0) else { return }
+        let text = vietnamesePass?.result() ?? tiny
+        let first = current.firstWord ?? Double(current.leadingFrames) / Self.rate
+        let last = current.lastWord ?? Double(min(frameCount, current.samples.count - current.quiet)) / Self.rate
+        guard !text.isEmpty, first.isFinite, last.isFinite else { return }
         let base = current.line.end - Double(current.samples.count) / Self.rate
         let start = min(current.line.end, max(lastCommitEnd, base + first))
         let end = min(current.line.end, max(start, base + last))
@@ -709,6 +759,7 @@ final class TranscriptRunner: @unchecked Sendable {
         let stream: StreamingSource
         // These values are guarded by resultLock.
         var generation = 0
+        var selectedLanguage: MeetingLanguage?
         var hasDroppedAudio = false
         var speechEnd: Double?
         var queuedStarts: [UUID: Double] = [:]
@@ -718,6 +769,7 @@ final class TranscriptRunner: @unchecked Sendable {
             queue = DispatchQueue(label: "meeting-trans.transcript.\(source.rawValue)", qos: .userInitiated)
             self.capacity = DispatchSemaphore(value: capacity)
             self.stream = stream
+            selectedLanguage = stream.fixed
         }
     }
 
@@ -725,7 +777,7 @@ final class TranscriptRunner: @unchecked Sendable {
     private let recoveryQueue = DispatchQueue(label: "meeting-trans.transcript.recovery", qos: .utility)
     private let finishGroup = DispatchGroup()
     private let models: TranscriptModels
-    private let fixedDesktopLanguage: MeetingLanguage?
+    private let gipformer: Gipformer?
     private let origin: Double
     private let lanes: [AudioSource: Lane]
     private var ready = PCMTranscription()
@@ -736,13 +788,15 @@ final class TranscriptRunner: @unchecked Sendable {
     private var closing = false
 
     init(models: TranscriptModels, origin: Double, fixedDesktopLanguage: MeetingLanguage? = nil,
-         queueCapacity: Int = 192) {
+         fixedMicrophoneLanguage: MeetingLanguage? = nil,
+         queueCapacity: Int = 192, gipformer: Gipformer? = Gipformer.bundled()) {
         self.models = models
+        self.gipformer = gipformer
         self.origin = origin
-        self.fixedDesktopLanguage = fixedDesktopLanguage
         lanes = Dictionary(uniqueKeysWithValues: AudioSource.allCases.map { source in
-            let stream = StreamingSource(source: source, models: models,
-                                         fixed: source == .desktop ? fixedDesktopLanguage : nil, origin: origin)
+            let fixed = source == .desktop ? fixedDesktopLanguage : fixedMicrophoneLanguage
+            let stream = StreamingSource(source: source, models: models, fixed: fixed, origin: origin,
+                                         gipformer: gipformer)
             return (source, Lane(source: source, stream: stream, capacity: max(1, queueCapacity)))
         })
     }
@@ -757,11 +811,13 @@ final class TranscriptRunner: @unchecked Sendable {
             let start = max(0, chunk.pts - origin)
             let end = max(start, chunk.pts - origin + Double(chunk.samples.count) / chunk.rate)
             if end > start {
-                if let last = lane.backlog.last, start <= last.end + 0.002, end >= last.start {
+                let mode = lane.selectedLanguage.flatMap { MeetingLanguageMode(rawValue: $0.rawValue) } ?? .automatic
+                if let last = lane.backlog.last, last.recognitionMode == mode,
+                   start <= last.end + 0.002, end >= last.start {
                     lane.backlog[lane.backlog.count - 1] = ASRBacklog(source: source, start: min(start, last.start),
-                                                                   end: max(end, last.end))
+                                                                   end: max(end, last.end), recognitionMode: mode)
                 } else {
-                    lane.backlog.append(ASRBacklog(source: source, start: start, end: end))
+                    lane.backlog.append(ASRBacklog(source: source, start: start, end: end, recognitionMode: mode))
                 }
             }
             if !lane.hasDroppedAudio { lane.generation += 1 }
@@ -811,12 +867,14 @@ final class TranscriptRunner: @unchecked Sendable {
     func selectLanguage(_ language: MeetingLanguage?, on source: AudioSource) {
         resultLock.lock()
         defer { resultLock.unlock() }
-        guard !closing, let lane = lanes[source] else { return }
+        guard !closing, let lane = lanes[source], lane.selectedLanguage != language else { return }
+        lane.selectedLanguage = language
+        lane.generation += 1
+        previews[source] = nil
         let generation = lane.generation
         lane.queue.async {
             self.run(lane, source: source, generation: generation) {
-                defer { lane.stream.fixed = language }
-                try lane.stream.finish()
+                try lane.stream.selectLanguage(language)
             }
         }
     }
@@ -881,16 +939,18 @@ final class TranscriptRunner: @unchecked Sendable {
     // and persists the returned segments. The live lanes and their snapshots remain untouched.
     func retranscribe(_ chunks: [PCMChunk], in range: ASRBacklog,
                       language: MeetingLanguage? = nil) async throws -> PCMTranscription {
-        try await withCheckedThrowingContinuation { continuation in
+        let selected = resultLock.withLock { lanes[range.source]?.selectedLanguage }
+        let fixed = language ?? (range.recognitionMode == nil ? selected : range.recognitionMode?.fixedLanguage)
+        return try await withCheckedThrowingContinuation { continuation in
             recoveryQueue.async {
                 continuation.resume(with: Result {
-                    let fixed = language ?? (range.source == .desktop ? self.fixedDesktopLanguage : nil)
                     if let fixed { _ = try self.models.model(for: fixed) }
                     guard range.start.isFinite, range.end.isFinite, range.end > range.start else {
                         return PCMTranscription()
                     }
                     let stream = StreamingSource(source: range.source, models: self.models, fixed: fixed,
-                                                 origin: self.origin, after: max(0, range.start), exact: language != nil)
+                                                 origin: self.origin, after: max(0, range.start), exact: language != nil,
+                                                 gipformer: self.gipformer)
                     for chunk in chunks.sorted(by: { $0.pts < $1.pts }) where chunk.source == range.source {
                         if let clipped = self.clip(chunk, to: range) { try stream.push(clipped) }
                     }

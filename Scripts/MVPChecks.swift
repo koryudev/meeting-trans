@@ -101,7 +101,7 @@ struct MVPChecks {
     static func main() async throws {
         setbuf(stdout, nil)
         let arguments = CommandLine.arguments
-        guard arguments.count == 3 else { throw Failure("Usage: mvp-checks engine|cloud|reopen|playback|playback-fixture <test store>") }
+        guard arguments.count == 3 else { throw Failure("Usage: mvp-checks engine|speech-inputs|gipformer|mac-live|cloud|reopen|playback|playback-fixture <test store>") }
         let store = MeetingStore(folder: URL(fileURLWithPath: arguments[2], isDirectory: true))
         switch arguments[1] {
         case "playback":
@@ -110,6 +110,14 @@ struct MVPChecks {
             _ = try PlaybackChecks.fixtures(store: store)
         case "mac-live":
             try await macLiveCheck(store)
+        case "gipformer":
+            try await gipformerCheck(store.folder)
+        case "speech-inputs":
+            let directory = URL(fileURLWithPath: "build/tinyasr/models")
+            try await independentLanguages(store, resources: directory)
+            let models = try TranscriptModels(mode: .automatic, directory: directory)
+            try await microphoneLanguageCheck(models)
+            try await briefSpeechCheck(models)
         case "engine":
             try await microphoneFilterCheck()
             try captureCheck()
@@ -118,6 +126,7 @@ struct MVPChecks {
             try await stereoSpeechCheck()
             try sessionClockCheck()
             try await lifecycleCheck(store)
+            try await liveMuteCheck(store, resources: URL(fileURLWithPath: (ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app") + "/Contents/Resources/TinyASR"))
             try await recordedLifecycleCheck(store)
             try floatingStyleCheck()
             try await floatingPanelCheck(store)
@@ -133,6 +142,8 @@ struct MVPChecks {
             try await engineCheck()
             try await automaticCheck(store)
         case "cloud":
+            try await providerSetupCheck(store)
+            try transcriptExportCheck(store)
             try draftValueCheck()
             try draftKeyboardCheck()
             try await historyWhileLiveCheck(store)
@@ -367,6 +378,73 @@ struct MVPChecks {
         try check(badRecorder.phase == .idle && badRecorder.activeMeeting == nil && neverOpened.starts == 0,
                   "An unwritable store never opens capture")
         print("PASS lifecycle rollback, duplicate start, pause flush, compressed PCM, stale input, sleep and safe stop")
+    }
+
+    @MainActor
+    private static func liveMuteCheck(_ root: MeetingStore, resources: URL) async throws {
+        let store = MeetingStore(folder: root.folder.appendingPathComponent("live-mute"))
+        let capture = FakeMeetingCapture()
+        let time = TestHostClock()
+        let archive = TestArchive()
+        let model = MeetingModel(store: store, arguments: [], modelDirectory: resources,
+                                 now: { time.value }, makeArchive: { _, _ in archive })
+        model.toggleSource(.microphone)
+        try check(model.mutedSources.isEmpty, "No mute outside a live session")
+        await model.start(capture: capture)
+        guard let send = capture.callbacks.last, let id = model.activeMeeting else {
+            throw Failure("No live mute callback")
+        }
+        func chunk(_ source: AudioSource, _ pts: Double) -> PCMChunk {
+            PCMChunk(source: source, rate: 16_000, pts: pts, samples: Array(repeating: 0, count: 4_000))
+        }
+        model.toggleSource(.microphone)
+        let mutedSpeech = try fixtureChunks(.english, source: .microphone, pts: 100)
+        for part in mutedSpeech { send(part) }
+        send(chunk(.desktop, 100))
+        try check(capture.mutedSources == [.microphone] && archive.chunks.map(\.source) == [.desktop],
+                  "Muting mic keeps app audio only, even if the device continues delivering samples")
+        time.value = 108
+        model.toggleSource(.desktop)
+        send(chunk(.desktop, 108))
+        try check(model.allSourcesMuted && archive.chunks.count == 1 && model.elapsedMilliseconds == 8000,
+                  "Silencing both sources keeps the clock running")
+        model.toggleSource(.microphone)
+        send(chunk(.desktop, 108.25))
+        send(chunk(.microphone, 106))
+        send(chunk(.microphone, 107.875))
+        try check(archive.chunks.count == 2 && archive.chunks.last?.source == .microphone
+                  && archive.chunks.last?.pts == 8 && archive.chunks.last?.samples.count == 2000
+                  && capture.starts == 1 && capture.mutedSources == [.desktop],
+                  "Mic returns independently, clipping delayed audio at the unmute boundary")
+        time.value = 109
+        await model.pause()
+        try check(model.liveMeeting?.segments.isEmpty == true && model.mutedSources == [.desktop],
+                  "Muted speech did not reach ASR and pause retained source choices")
+        time.value = 119
+        await model.resume()
+        guard let resumed = capture.callbacks.last else { throw Failure("No resumed callback") }
+        resumed(chunk(.desktop, 119))
+        resumed(chunk(.microphone, 119))
+        try check(model.phase == .recording && model.activeMeeting == id && capture.mutedSources == [.desktop]
+                  && archive.chunks.count == 3 && archive.chunks.last?.pts == 9,
+                  "Resume opens only enabled sources in the same session")
+        time.value = 119.5
+        model.toggleSource(.desktop)
+        resumed(chunk(.desktop, 119.5))
+        try check(archive.chunks.count == 4 && archive.chunks.last?.source == .desktop
+                  && archive.chunks.last?.pts == 9.5, "App audio rejoins the shared timeline")
+        model.toggleSource(.microphone)
+        time.value = 120
+        await model.stop()
+        try check(model.mutedSources.isEmpty, "Stopping clears session mute choices")
+        model.mode = .room
+        await model.start(capture: capture)
+        model.toggleSource(.desktop)
+        try check(model.mutedSources.isEmpty && capture.mutedSources.isEmpty, "Room has no app toggle")
+        model.toggleSource(.microphone)
+        try check(model.allSourcesMuted && capture.mutedSources == [.microphone], "Room can silence its only input")
+        await model.stop()
+        print("PASS independent live mute, delayed PCM, ASR, pause/resume, clock, session reset and room mode")
     }
 
     @MainActor
@@ -644,13 +722,19 @@ struct MVPChecks {
     @MainActor
     private static func independentLanguages(_ root: MeetingStore, resources: URL) async throws {
         let store = MeetingStore(folder: root.folder.appendingPathComponent("input-languages"))
+        let suite = "MeetingTrans.Inputs.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let capture = FakeMeetingCapture()
         let time = TestHostClock()
-        let model = MeetingModel(store: store, arguments: ["--meeting-mode", "brave"],
+        let model = MeetingModel(store: store, defaults: defaults, arguments: ["--meeting-mode", "brave"],
                                  modelDirectory: resources, now: { time.value })
         model.selectLanguage(.english, on: .desktop)
         model.selectLanguage(.vietnamese, on: .microphone)
         try check(model.sourceSummary == "EN/VI", "Separate source choices")
+        let restored = MeetingModel(store: store, defaults: defaults, arguments: [])
+        try check(restored.sourceLanguage(.desktop) == .english && restored.sourceLanguage(.microphone) == .vietnamese,
+                  "Restart restores each source independently")
         await model.start(capture: capture)
         guard let send = capture.callbacks.last else { throw Failure("No source callback") }
         let desktop = try fixtureChunks(.english, source: .desktop, pts: 100)
@@ -672,9 +756,130 @@ struct MVPChecks {
                   && micRows.allSatisfy { $0.languageConfidence == 1 }, "Per-source fixed language and switch")
         model.selectLanguage(.automatic, on: .desktop)
         try check(model.sourceSummary == "Auto/JA", "Auto applies only to desktop")
+        try check(MeetingModel(store: store, defaults: defaults, arguments: []).sourceSummary == "Auto/JA",
+                  "Switching to Auto only resets the requested input")
         model.mode = .room
         try check(model.recognitionMode == .japanese && model.sourceSummary == "JA", "Room follows microphone")
         print("PASS separate EN/VI inputs, live mic switch to JA, independent auto and room mode")
+    }
+
+    private static func gipformerCheck(_ folder: URL) async throws {
+        let app = ProcessInfo.processInfo.environment["MEETING_APP_PATH"] ?? "build/Meeting Trans.app"
+        let resources = URL(fileURLWithPath: app + "/Contents/Resources")
+        guard let gip = Gipformer(directory: resources.appendingPathComponent("Gipformer")) else {
+            throw Failure("Gipformer missing from bundle")
+        }
+        gip.prepare()
+        let models = try TranscriptModels(mode: .automatic, directory: resources.appendingPathComponent("TinyASR"))
+        let mic = try fixtureChunks(.vietnamese, source: .microphone, pts: 0)
+        let desktop = try fixtureChunks(.vietnamese, source: .desktop, pts: 0)
+        let expected = "tôi sẽ gửi báo cáo vào sáng thứ sáu"
+        let silence = [Float](repeating: 0, count: 16_000)
+        try check(gip.submit(silence[...])?.result() == nil, "No filler on silence")
+        let both = TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: .vietnamese, gipformer: gip)
+        for chunk in (mic + desktop).sorted(by: { $0.pts < $1.pts }) { both.receive(chunk) }
+        await both.finish()
+        let batch = both.drain()
+        try check(batch.segments.count == 2 && Set(batch.segments.map(\.source)).count == 2 &&
+                  batch.segments.allSatisfy { $0.language == .vietnamese && $0.text == expected && $0.end > $0.start }
+                  && batch.issue == nil && batch.previews.isEmpty,
+                  "One preferred VI final per source in Auto and fixed mode. Got \(batch.segments.map(\.text))")
+        let saved = batch.segments.first { $0.source == .microphone }!
+        let replay = try await both.retranscribe(mic, in: ASRBacklog(source: .microphone, start: 0, end: 3),
+                                                language: .vietnamese)
+        try check(replay.segments.map(\.text) == [expected] && both.drain().segments.isEmpty,
+                  "Archive recognition uses the same model without reposting the live line")
+        let raw = mic.flatMap(\.samples)
+        let quiet = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese, gipformer: gip)
+        quiet.receive(PCMChunk(source: .microphone, rate: 48_000, pts: 0,
+                               samples: silence + raw.prefix(10_800).map { $0 * 0.04 } + silence + silence))
+        await quiet.finish()
+        let short = quiet.drain().segments
+        try check(short.count == 1 && short[0].text.lowercased().contains("tôi"), "Quiet syllable with Gipformer")
+        print("PASS Gipformer VI mic + desktop, Auto, archive, silence and quiet speech")
+
+        let long = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese, gipformer: gip)
+        for i in 0..<7 {
+            long.receive(PCMChunk(source: .microphone, rate: 48_000, pts: Double(i * raw.count) / 48_000,
+                                  samples: raw))
+        }
+        await long.finish()
+        let lines = long.drain().segments
+        let words = lines.map(\.text).joined(separator: " ").lowercased()
+        try check(lines.count >= 2 && zip(lines, lines.dropFirst()).allSatisfy { $0.end <= $1.start }
+                  && words.components(separatedBy: "báo cáo").count == 8
+                  && words.components(separatedBy: "thứ sáu").count == 8,
+                  "Keep all seven Vietnamese phrases across a bounded cut. Got \(words)")
+        print("PASS Gipformer long VI turn, ordered timestamps and no duplicated or dropped phrases")
+
+        func recognize(with engine: Gipformer?) async throws -> String {
+            let runner = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese,
+                                          gipformer: engine)
+            for chunk in mic { runner.receive(chunk) }
+            await runner.finish()
+            let output = runner.drain()
+            try check(output.segments.count == 1 && output.issue == nil, "Single VI result on fallback")
+            return output.segments[0].text
+        }
+        let tiny = try await recognize(with: nil)
+        try check(!tiny.isEmpty && tiny != saved.text, "Fixture distinguishes TinyASR and Gipformer. Got \(tiny)")
+        for (name, script) in [("failed", "exit 1"), ("hung", "exec /bin/sleep 5")] {
+            let dir = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let executable = dir.appendingPathComponent("meeting-gipformer")
+            try ("#!/bin/sh\n" + script + "\n").write(to: executable, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            guard let broken = Gipformer(directory: dir) else { throw Failure("Missing test helper") }
+            let result = try await recognize(with: broken)
+            try check(result == tiny, "Keep TinyASR when Gipformer is \(name)")
+        }
+        print("PASS Gipformer priority with TinyASR fallback on missing, failed and blocked helper")
+    }
+
+    private static func microphoneLanguageCheck(_ models: TranscriptModels) async throws {
+        let vi = try fixtureChunks(.vietnamese, source: .microphone, pts: 0)
+        let runner = TranscriptRunner(models: models, origin: 0, fixedDesktopLanguage: .english)
+        for chunk in vi.prefix(20) { runner.receive(chunk) }
+        var openID: UUID?
+        for _ in 0..<250 {
+            if let preview = runner.drain().previews.first {
+                openID = preview.id
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try check(openID != nil, "Auto has an open microphone turn")
+        runner.selectLanguage(.vietnamese, on: .microphone)
+        for chunk in vi.dropFirst(20) { runner.receive(chunk) }
+        await runner.finish()
+        let rows = runner.drain().segments
+        try check(rows.count == 1 && rows[0].id == openID && rows[0].language == .vietnamese
+                  && rows[0].languageConfidence == 1 && rows[0].text.lowercased().contains("báo cáo")
+                  && rows[0].text.lowercased().contains("thứ sáu"), "Locking Auto to VI preserves the open sentence")
+        let meeting = Meeting(startedAt: Date(), language: .english, mode: .application)
+        var displayed = rows[0]
+        displayed.selectOutputs([.english, .vietnamese])
+        try check(transcriptPair(for: displayed, in: meeting) == "VI → EN", "The microphone ASR code comes first")
+        let replay = ASRBacklog(source: .microphone, start: 0, end: 3, recognitionMode: .vietnamese)
+        let replayed = try await TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .english)
+            .retranscribe(vi, in: replay)
+        try check(replayed.segments.first?.language == .vietnamese && replayed.segments.first?.languageConfidence == 1,
+                  "Backfill uses the source lock at capture time")
+
+        let quiet = TranscriptRunner(models: models, origin: 0, fixedMicrophoneLanguage: .vietnamese)
+        let input = SessionAudioInput(denoise: true) { quiet.receive($0) }
+        let epoch = UUID()
+        input.open(id: epoch, at: 0, clock: SessionClock(origin: 0))
+        let silence = [Float](repeating: 0, count: 48_000)
+        let syllable = vi.flatMap(\.samples).prefix(10_800).map { $0 * 0.04 }
+        let click = [Float](repeating: 0.009, count: 960)
+        let signal = silence + click + silence + syllable + silence
+        input.receive(PCMChunk(source: .microphone, rate: 48_000, pts: 0, samples: signal), epochID: epoch)
+        await quiet.finish()
+        let short = quiet.drain().segments
+        try check(short.count == 1 && short[0].start > 1.8 && short[0].language == .vietnamese
+                  && short[0].text.lowercased().contains("tôi"), "Quiet mic syllable survives while an impulse is ignored")
+        print("PASS microphone Auto to VI mid-sentence, quiet speech, display direction and source-specific recovery")
     }
 
     @MainActor
@@ -682,6 +887,7 @@ struct MVPChecks {
         _ = NSApplication.shared
         try await microphoneFilterCheck()
         let resources = Bundle.main.resourceURL!.appendingPathComponent("TinyASR")
+        try await liveMuteCheck(store, resources: resources)
         try await independentLanguages(store, resources: resources)
         let model = MeetingModel(store: store, arguments: ["--meeting-mode", "room"],
                                  initialProvider: .hyMT, modelDirectory: resources)
@@ -999,8 +1205,34 @@ struct MVPChecks {
         }
         try check(liveDocument.bounds.maxY - live.documentVisibleRect.maxY < 32,
                   "Returning in live mode follows the newest turns")
+
+        // A turn ID alone cannot distinguish the opening line from a line several screens down.
+        try await model.close(meeting.id)
+        let long = Segment(source: .desktop, start: 1, end: 8, text: "Long turn", language: .english,
+                           translation: String(repeating: "Chúng ta sẽ gửi báo cáo vào thứ Sáu. ", count: 48),
+                           translationState: .translated)
+        let wrapped = Meeting(startedAt: Date(), language: .automatic, mode: .brave, segments: [long, turn(10)])
+        try await model.begin(wrapped)
+        settleLayout()
+        guard let chat = scrollView(in: host) else { throw Failure("Missing wrapped conversation") }
+        try wheel(420, in: chat)
+        let offset = chat.documentVisibleRect.minY
+        try check(offset > 200 && (chat.documentView?.bounds.maxY ?? 0) - chat.documentVisibleRect.maxY > 100,
+                  "The reader is partway through a multi-screen turn")
+        for index in 11...12 {
+            controller.selectStyle(.subtitle)
+            settleLayout()
+            model.ingest(TranscriptBatch(segments: [turn(index)], pendingStarts: [:]), meetingID: wrapped.id)
+            settleLayout()
+            controller.selectStyle(.conversation)
+            settleLayout()
+            guard let returned = scrollView(in: host) else { throw Failure("Missing wrapped chat on return") }
+            try check(abs(returned.documentVisibleRect.minY - offset) < 2,
+                      "Keep the same line of a wrapped turn (\(offset) → \(returned.documentVisibleRect.minY))")
+        }
+        try await model.close(wrapped.id)
         try check(!panel.isVisible, "Reading regression does not show or activate the panel")
-        print("PASS floating reading anchor across modes, append, earlier arrivals and return to live")
+        print("PASS floating reading anchor across modes, wrapped lines, append, earlier arrivals and return to live")
     }
 
     private static func transcriptOrderCheck() throws {
@@ -1055,6 +1287,72 @@ struct MVPChecks {
                   && reopened.meetings.first?.segments.map(\.id) == [turn.id],
                   "SQLite deletion preserves the active meeting and live turns")
         print("PASS async history deletion while live, with independent selection and SQLite reopen")
+    }
+
+    @MainActor
+    private static func providerSetupCheck(_ store: MeetingStore) async throws {
+        let suite = "MeetingTrans.Provider.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = MeetingModel(store: store, defaults: defaults, arguments: [],
+                                 initialProvider: .hyMT, hyMTInstalled: false)
+        try check(model.provider == .off && !model.translationEnabled && model.hyMTDownload == nil
+                  && defaults.object(forKey: "translationProvider") == nil,
+                  "Missing HY-MT starts in transcription mode without a download or a saved override")
+        model.downloadHYMT { throw URLError(.notConnectedToInternet) }
+        await model.hyMTDownload?.value
+        try check(model.hyMTDownloadError != nil && model.provider == .off && !model.hyMTInstalled,
+                  "Failed download leaves transcription available")
+        model.downloadHYMT { try await Task.sleep(for: .seconds(5)) }
+        let pending = model.hyMTDownload
+        model.downloadHYMT {}
+        try check(model.hyMTDownload == pending, "Only one download at a time")
+        pending?.cancel()
+        await pending?.value
+        try check(model.hyMTDownload == nil && model.hyMTDownloadError == nil && !model.hyMTInstalled,
+                  "Cancel permits a clean retry")
+        model.downloadHYMT {}
+        await model.hyMTDownload?.value
+        try check(model.hyMTInstalled && model.provider == .hyMT, "Success selects the local provider")
+        let other = MeetingModel(store: store, defaults: defaults, arguments: [],
+                                 initialProvider: .free, hyMTInstalled: false)
+        try check(other.provider == .free, "Missing HY-MT preserves an explicit Google selection")
+        other.downloadHYMT {}
+        other.selectProvider(.off)
+        await other.hyMTDownload?.value
+        try check(other.hyMTInstalled && other.provider == .off, "Finishing the download respects a later selection")
+        print("PASS HY-MT optional setup, failure, cancellation, retry and provider selection")
+    }
+
+    private static func transcriptExportCheck(_ store: MeetingStore) throws {
+        let folder = store.folder.appendingPathComponent("export-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var meeting = Meeting(startedAt: Date(), language: .english, mode: .system, state: .recording,
+                              title: "Kế hoạch / 週次")
+        let reply = Segment(source: .microphone, start: 3601.125, end: 3602.5, text: "Đồng ý.\nHẹn thứ Sáu.",
+                            language: .vietnamese, targetLanguage: .english, translation: "Agreed. See you Friday.",
+                            translationState: .translated)
+        let speech = Segment(source: .desktop, start: 1, end: 2.25, text: "明日", language: .japanese,
+                             targetLanguage: .english, translation: "EN  Tomorrow\nVI  Ngày mai",
+                             translationState: .translated, outputs: [.english, .vietnamese])
+        meeting.segments = [reply, speech]
+        let snapshot = TranscriptExport(meeting: meeting)
+        meeting.segments.append(Segment(source: .desktop, start: 3603, end: 3604, text: "Later line"))
+        try check(snapshot.filename.hasSuffix(".txt") && !snapshot.filename.contains("/"), "Safe TXT name")
+        let url = folder.appendingPathComponent(snapshot.filename)
+        try snapshot.write(to: url, includeTranslations: true)
+        let full = try String(contentsOf: url, encoding: .utf8)
+        let appLine = "[00:00:01.000 – 00:00:02.250] \(meeting.mode.desktopLabel)\nJA  明日\nEN  Tomorrow\nVI  Ngày mai"
+        let micLine = "[01:00:01.125 – 01:00:02.500] \(AudioSource.microphone.label)\nVI  Đồng ý.\nHẹn thứ Sáu.\nEN  Agreed."
+        try check(full.hasPrefix("Kế hoạch / 週次") && full.contains(appLine + "\n\n" + micLine)
+                  && !full.contains("Later line"), "UTF-8 export orders and freezes finalized bilingual lines")
+        meeting.state = .completed
+        try TranscriptExport(meeting: meeting).write(to: url, includeTranslations: false)
+        let original = try String(contentsOf: url, encoding: .utf8)
+        try check(original.contains("明日") && original.contains("Hẹn thứ Sáu.") && original.contains("Later line")
+                  && !original.contains("Tomorrow") && !original.contains("Agreed."), "Original-only export")
+        print("PASS live and history TXT export, UTF-8, timestamps, source labels and optional translations")
     }
 
     private static func draftValueCheck() throws {
@@ -1665,6 +1963,7 @@ struct MVPChecks {
         try await longTurnCheck(models)
         try await endOfUtteranceCheck(models)
         try await briefSpeechCheck(models)
+        try await microphoneLanguageCheck(models)
         try await noisyTurnCheck(models)
         try await archiveEditCheck(models, store: store)
     }
@@ -3138,6 +3437,7 @@ private final class FakeMeetingCapture: MeetingCapture {
     private(set) var notice: String?
     private(set) var callbacks: [(PCMChunk) -> Void] = []
     private(set) var gapCallbacks: [(CaptureGapEvent) -> Void] = []
+    private(set) var mutedSources: Set<AudioSource> = []
     private(set) var starts = 0
     var failOpening = false
     var beforeStop: (() -> Void)?
@@ -3149,8 +3449,13 @@ private final class FakeMeetingCapture: MeetingCapture {
         canChoose && (!mode.requiresAppSelection || selectedApp?.supports(mode) == true)
     }
 
-    func startAudioOnly(diagnostic: Bool, microphoneOnly: Bool, preview: Bool,
+    func setMuted(_ muted: Bool, source: AudioSource) {
+        if muted { mutedSources.insert(source) } else { mutedSources.remove(source) }
+    }
+
+    func startAudioOnly(diagnostic: Bool, microphoneOnly: Bool, preview: Bool, mutedSources: Set<AudioSource>,
                         speech: ((PCMChunk) -> Void)?, onGap: ((CaptureGapEvent) -> Void)?) async {
+        self.mutedSources = mutedSources
         starts += 1
         phase = .starting
         await Task.yield()

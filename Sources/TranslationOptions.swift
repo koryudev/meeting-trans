@@ -1,11 +1,75 @@
 import SwiftUI
 
+struct TranslationProviderButton: View {
+    @ObservedObject var model: MeetingModel
+    let testing: Bool
+    let test: () -> Void
+    @State private var showingOptions = false
+
+    var body: some View {
+        let title = ui("Translator · \(model.provider.title)", "Bộ dịch · \(model.provider.title)")
+        Group {
+            if model.hyMTInstalled {
+                Menu { options } label: { label }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+            } else {
+                // A popover keeps the download tooltip and cancel action available while the menu is open.
+                Button { showingOptions.toggle() } label: { label }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showingOptions, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            options
+                        }
+                        .controlSize(.small)
+                        .padding(14)
+                        .frame(width: 280, alignment: .leading)
+                    }
+            }
+        }
+        .fixedSize()
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private var label: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "slider.horizontal.3")
+            Text(model.provider == .hyMT ? "HY-MT" : model.provider == .free ? "Google" :
+                 ui("Translation off", "Tắt dịch"))
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(MeetingPalette.original)
+        .padding(.horizontal, 9).frame(height: 28)
+        .background(MeetingPalette.muted.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var options: some View {
+        TranslationOptions(model: model)
+        if model.translationEnabled {
+            Button(ui("Translate a sample", "Dịch thử một câu")) {
+                showingOptions = false
+                test()
+            }
+            .disabled(testing)
+        }
+    }
+}
+
 struct TranslationOptions: View {
     @ObservedObject var model: MeetingModel
 
     var body: some View {
+        if !model.hyMTInstalled {
+            downloadControls
+            Divider()
+        }
         Picker(ui("Translation provider", "Dịch văn bản"), selection: Binding(get: { model.provider }, set: model.selectProvider)) {
-            ForEach([TranslationProvider.hyMT, .free, .off], id: \.self) { provider in
+            if model.hyMTInstalled {
+                Text(TranslationProvider.hyMT.title).tag(TranslationProvider.hyMT)
+            }
+            ForEach([TranslationProvider.free, .off], id: \.self) { provider in
                 Text(provider.title).tag(provider)
             }
         }
@@ -18,6 +82,32 @@ struct TranslationOptions: View {
         Divider()
         Toggle(ui("Microphone noise reduction", "Khử nhiễu mic"), isOn: $model.denoiseMicrophone)
         Toggle(ui("Auto-scroll", "Tự động cuộn"), isOn: $model.autoScroll)
+    }
+
+    @ViewBuilder private var downloadControls: some View {
+        if let task = model.hyMTDownload {
+            Button { task.cancel() } label: {
+                Label(ui("Downloading HY-MT · Cancel", "Đang tải HY-MT · Hủy"), systemImage: "xmark.circle")
+            }
+            .help(ui("Cancel the HY-MT download", "Hủy tải HY-MT"))
+        } else {
+            let help = ui("Download HY-MT1.5-1.8B from Tencent on Hugging Face once (1.13 GB) to translate offline on this Mac.",
+                          "Tải HY-MT1.5-1.8B của Tencent từ Hugging Face một lần (1,13 GB) để dịch ngoại tuyến trên máy Mac này.")
+            Button { model.downloadHYMT() } label: {
+                Label(ui("Download HY-MT · 1.13 GB", "Tải HY-MT · 1,13 GB"), systemImage: "arrow.down.circle")
+            }
+            .buttonStyle(.borderless)
+            .help(help)
+            .accessibilityHint(help)
+            .disabled(model.isShuttingDown)
+            if let error = model.hyMTDownloadError {
+                Text(ui("Download failed. \(error)", "Tải không thành công. \(error)"))
+                    .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Link(ui("Model terms", "Điều khoản mô hình"), destination: HYModel.license)
+                .font(.caption)
+        }
     }
 }
 
@@ -47,6 +137,23 @@ extension MeetingModel {
     func inputTitle(_ source: AudioSource) -> String {
         if source == .microphone { return ui("Mic", "Micro") }
         return mode.desktopLabel
+    }
+
+    func captureAction(_ source: AudioSource) -> String {
+        let enable = mutedSources.contains(source)
+        if source == .microphone {
+            return enable ? ui("Enable mic capture", "Bật thu micro") : ui("Disable mic capture", "Tắt thu micro")
+        }
+        if mode == .system {
+            return enable ? ui("Enable system audio capture", "Bật thu âm hệ thống") : ui("Disable system audio capture", "Tắt thu âm hệ thống")
+        }
+        return enable ? ui("Enable app audio capture", "Bật thu tiếng ứng dụng") : ui("Disable app audio capture", "Tắt thu tiếng ứng dụng")
+    }
+
+    func captureIcon(_ source: AudioSource) -> String {
+        let off = mutedSources.contains(source)
+        if source == .microphone { return off ? "mic.slash.fill" : "mic.fill" }
+        return off ? "speaker.slash.fill" : "speaker.wave.2.fill"
     }
 }
 
@@ -124,7 +231,6 @@ struct CaptionPicker: View {
     @State private var expanded = false
     private let choices: [MeetingLanguage] = [.english, .vietnamese, .japanese, .chinese, .korean]
 
-    private var source: String { model.sourceSummary }
     private var destinations: String {
         destinationSummary(model.outputs, separator: " + ")
     }
@@ -132,7 +238,15 @@ struct CaptionPicker: View {
     var body: some View {
         Button { expanded.toggle() } label: {
             HStack(spacing: 8) {
-                Text(source).foregroundStyle(MeetingPalette.ink)
+                HStack(spacing: 5) {
+                    if model.mode.needsAppAudio {
+                        Image(systemName: model.mode == .system ? "speaker.wave.2" : "macwindow")
+                        Text(model.language.code).padding(.trailing, 4)
+                    }
+                    Image(systemName: "mic.fill")
+                    Text(model.microphoneLanguage.code)
+                }
+                .foregroundStyle(MeetingPalette.ink)
                 Image(systemName: "arrow.right").font(.system(size: 10, weight: .medium))
                     .foregroundStyle(MeetingPalette.muted)
                 Text(destinations)
@@ -147,7 +261,7 @@ struct CaptionPicker: View {
         .buttonStyle(.plain)
         .fixedSize()
         .help(model.sourceDescription())
-        .accessibilityLabel(ui("Languages · \(source) to \(destinations)", "Ngôn ngữ · \(source) sang \(destinations)"))
+        .accessibilityLabel(ui("Languages · \(model.sourceDescription()) to \(destinations)", "Ngôn ngữ · \(model.sourceDescription()) sang \(destinations)"))
         .disabled(model.isBusy)
         .popover(isPresented: $expanded, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {

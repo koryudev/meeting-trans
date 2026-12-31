@@ -216,15 +216,19 @@ final class FloatingPanelController: NSObject, ObservableObject, NSWindowDelegat
     func selectStyle(_ newStyle: FloatingStyle) {
         guard newStyle != style else { return }
         saveFrame()
-        presentation.style = newStyle
         defaults.set(newStyle.rawValue, forKey: "floating.style")
         let nextFrame = restoredFrame(for: newStyle)
-        if isComposing {
-            composerBaseFrame = nextFrame
-            applyFrame(expandedFrame(nextFrame))
-        } else {
-            applyFrame(nextFrame)
+        if isComposing { composerBaseFrame = nextFrame }
+
+        // Hide the chat before shrinking it, and restore its window size before revealing it.
+        // Otherwise even a single layout at strip width rewraps the turn under the reader.
+        if newStyle == .subtitle { presentation.style = .subtitle }
+        applyFrame(isComposing ? expandedFrame(nextFrame) : nextFrame, save: false)
+        if newStyle == .conversation {
+            panel?.contentView?.layoutSubtreeIfNeeded()
+            presentation.style = .conversation
         }
+        saveFrame()
     }
 
     func sessionChanged() {
@@ -323,7 +327,7 @@ final class FloatingPanelController: NSObject, ObservableObject, NSWindowDelegat
                       width: width, height: height)
     }
 
-    private func applyFrame(_ proposed: NSRect) {
+    private func applyFrame(_ proposed: NSRect, save: Bool = true) {
         guard let panel else { return }
         let bounds = visibleFrame(for: proposed)
         let frame = bounds.map { Self.clamped(proposed, in: $0) } ?? proposed
@@ -331,7 +335,7 @@ final class FloatingPanelController: NSObject, ObservableObject, NSWindowDelegat
         panel.minSize = NSSize(width: min(360, bounds?.width ?? 360), height: min(136, bounds?.height ?? 136))
         panel.setFrame(frame, display: panel.isVisible)
         updatingFrame = false
-        saveFrame()
+        if save { saveFrame() }
     }
 
     private func saveFrame() {
@@ -378,6 +382,7 @@ private struct FloatingContents: View {
     let composerContent: AnyView?
     @ObservedObject var edits: TranscriptEditPresentation
     @State private var readingAnchor: UUID?
+    @State private var conversationSize = CGSize.zero
 
     private let muted = MeetingPalette.color(0xc6c9dc)
     private let original = MeetingPalette.color(0xc2c6dd)
@@ -402,48 +407,67 @@ private struct FloatingContents: View {
                 TranscriptEditFeedback(edits: edits, meetingID: meeting.id)
             }
             if let meeting, let subtitle {
-                if state.style == .subtitle {
-                    TranscriptScroll(isLive: heldTurn == nil, autoScroll: model.autoScroll,
-                                     horizontalPadding: 0, bottomPadding: 6) {
-                        // Keep the last translation readable while a new turn is still being decoded.
-                        if heldTurn == nil, speakingTurns.count > 1 {
-                            ForEach(speakingTurns.dropLast()) { other in
-                                caption(other, in: meeting, leading: true, showPair: false)
-                                Divider().padding(.vertical, 6)
-                            }
-                        } else if heldTurn == nil, model.translationEnabled, subtitle.segment.translation == nil,
-                           let previous = turns.last(where: { transcriptOrder($0.segment, subtitle.segment) }),
-                           let text = previous.segment.translation, !text.isEmpty {
-                            Text(text).font(.system(size: state.fontSize * 0.78))
-                                .foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Divider().padding(.vertical, 6)
-                        }
-                        caption(subtitle, in: meeting, leading: true, showPair: false)
-                    }
-                        .frame(maxHeight: .infinity)
-                        .id(heldTurn?.id ?? meeting.id)
-                    if heldTurn != nil {
-                        Button { readingAnchor = nil } label: {
-                            Label(ui("Back to live", "Trở về trực tiếp"), systemImage: "arrow.down")
-                        }
-                        .buttonStyle(MeetingButtonStyle(tone: .accent, compact: true))
-                    }
-                } else {
-                    TranscriptScroll(isLive: true, autoScroll: model.autoScroll, horizontalPadding: 0, bottomPadding: 0,
-                                     readingAnchor: $readingAnchor) {
-                        ForEach(turns) { turn in
-                            caption(turn, in: meeting, leading: turn.id == turns.last?.id, showPair: true)
-                                .padding(.vertical, 10)
-                                .overlay(alignment: .bottom) {
-                                    if turn.id != turns.last?.id { Divider().overlay(.white.opacity(0.15)) }
+                ZStack(alignment: .topLeading) {
+                    let strip = state.style == .subtitle
+                    if strip {
+                        VStack(spacing: 0) {
+                            TranscriptScroll(isLive: heldTurn == nil, autoScroll: model.autoScroll,
+                                             horizontalPadding: 0, bottomPadding: 6, isSubtitle: true) {
+                                // Keep the last translation readable while a new turn is still being decoded.
+                                if heldTurn == nil, speakingTurns.count > 1 {
+                                    ForEach(speakingTurns.dropLast()) { other in
+                                        caption(other, in: meeting, leading: true, showPair: false)
+                                        Divider().padding(.vertical, 6)
+                                    }
+                                } else if heldTurn == nil, model.translationEnabled, subtitle.segment.translation == nil,
+                                   let previous = turns.last(where: { transcriptOrder($0.segment, subtitle.segment) }),
+                                   let text = previous.segment.translation, !text.isEmpty {
+                                    Text(text).font(.system(size: state.fontSize * 0.78))
+                                        .foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Divider().padding(.vertical, 6)
                                 }
+                                caption(subtitle, in: meeting, leading: true, showPair: false)
+                            }
+                                .frame(maxHeight: .infinity)
+                                .id(heldTurn?.id ?? meeting.id)
+                            if heldTurn != nil {
+                                Button { readingAnchor = nil } label: {
+                                    Label(ui("Back to live", "Trở về trực tiếp"), systemImage: "arrow.down")
+                                }
+                                .buttonStyle(MeetingButtonStyle(tone: .accent, compact: true))
+                            }
                         }
                     }
-                    .id(meeting.id)
+                    // Only retain a hidden conversation while reading history. The scroll view
+                    // keeps the exact line within a wrapped turn as new turns arrive.
+                    if !strip || heldTurn != nil {
+                        TranscriptScroll(isLive: true, autoScroll: model.autoScroll, horizontalPadding: 0, bottomPadding: 0,
+                                         readingAnchor: $readingAnchor) {
+                            ForEach(turns) { turn in
+                                caption(turn, in: meeting, leading: turn.id == turns.last?.id, showPair: true)
+                                    .padding(.vertical, 10)
+                                    .overlay(alignment: .bottom) {
+                                        if turn.id != turns.last?.id { Divider().overlay(.white.opacity(0.15)) }
+                                    }
+                            }
+                        }
+                        .id(meeting.id)
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                            if !strip { conversationSize = size }
+                        }
+                        .frame(width: strip ? conversationSize.width : nil,
+                               height: strip ? conversationSize.height : nil)
+                        .frame(width: strip ? 0 : nil, height: strip ? 0 : nil)
+                        .opacity(strip ? 0 : 1)
+                        .allowsHitTesting(!strip)
+                        .accessibilityHidden(strip)
+                    }
                 }
             } else {
-                Text(model.phase == .recording ? ui("Listening…", "Đang nghe…") : model.phase.label)
+                Text(model.phase == .recording
+                     ? model.allSourcesMuted ? ui("Audio off", "Đã tắt thu âm") : ui("Listening…", "Đang nghe…")
+                     : model.phase.label)
                     .font(.system(size: state.fontSize)).foregroundStyle(muted)
                     .frame(maxHeight: .infinity, alignment: .topLeading)
             }
@@ -520,9 +544,11 @@ private struct FloatingContents: View {
     private func sessionStatus(compact: Bool) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let showClock = model.phase == .recording || model.phase == .paused
-            let status = showClock ? "\(model.phase.label) \(meetingClock(model.elapsedSeconds))" : model.phase.label
+            let off = model.phase == .recording && model.allSourcesMuted
+            let label = off ? ui("Audio off", "Đã tắt thu âm") : model.phase.label
+            let status = showClock ? "\(label) \(meetingClock(model.elapsedSeconds))" : label
             Label(compact && showClock ? meetingClock(model.elapsedSeconds) : status,
-                  systemImage: model.phase == .recording ? "circle.fill" : model.phase == .paused ? "pause.fill" : "circle")
+                  systemImage: off ? "speaker.slash.fill" : model.phase == .recording ? "circle.fill" : model.phase == .paused ? "pause.fill" : "circle")
                 .accessibilityLabel(status)
                 .labelStyle(.titleAndIcon)
                 .foregroundStyle(model.phase == .recording ? Color(red: 1, green: 0.65, blue: 0.69) : muted)
@@ -550,6 +576,15 @@ private struct FloatingContents: View {
     private func options(meeting: Meeting?, turn: TranscriptTurn?) -> some View {
         let auto = model.automaticReplyTarget.map { ui("Auto · \($0.label)", "Tự động · \($0.label)") } ?? ui("Auto", "Tự động")
         return Menu {
+            Section(ui("Capture in Meeting Trans", "Thu âm trong Meeting Trans")) {
+                ForEach(AudioSource.allCases.filter { $0 == .microphone || model.mode.needsAppAudio }, id: \.self) { source in
+                    Button { model.toggleSource(source) } label: {
+                        Label(model.captureAction(source), systemImage: model.captureIcon(source))
+                    }
+                    .disabled(!model.canControlCapture)
+                }
+            }
+            Divider()
             Picker(ui("Translate my reply to", "Dịch lời tôi sang"), selection: Binding(
                 get: { model.replyOverride }, set: model.setReplyOverride
             )) {
@@ -588,7 +623,7 @@ private struct FloatingContents: View {
                 Button(ui("Retry save", "Thử lưu lại")) { Task { await model.retrySaving() } }
                     .disabled(model.isRetryingSave || model.isShuttingDown)
             }
-            if capture.requiresReselection {
+            if capture.requiresReselection && !model.mutedSources.contains(.desktop) {
                 Menu(ui("Reselect process", "Chọn lại tiến trình")) { CaptureReselectionActions(capture: capture) }
                     .disabled(capture.reconnectChoices.isEmpty)
             }
@@ -648,12 +683,13 @@ private struct FloatingContents: View {
         let isReply = turn.language(in: meeting) == .vietnamese
         let fontSize = state.fontSize * (leading ? 1 : 0.85)
         return VStack(alignment: .leading, spacing: 5) {
-            if showPair {
+            if showPair || meeting.mode.needsAppAudio {
                 HStack {
-                    Text(turn.pair(in: meeting))
+                    let source = segment.source == .desktop ? meeting.mode.desktopLabel : segment.source.label
+                    Text(source + " · " + turn.pair(in: meeting))
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
                     Spacer()
-                    if turn.offersCorrection {
+                    if showPair && turn.offersCorrection {
                         TranscriptCorrectionMenu(model: model, edits: edits, meetingID: meeting.id, segmentID: turn.id)
                             .font(.caption)
                     }

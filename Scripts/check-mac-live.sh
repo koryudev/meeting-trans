@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 app="${MEETING_APP_PATH:-build/Meeting Trans.app}"
 tmp="$(mktemp -d "$PWD/build/mac-live.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-for name in TinyASR HYMT; do
+for name in TinyASR HYMT Gipformer; do
+    if [[ "$name" == Gipformer && ! -d "$app/Contents/Resources/$name" ]]; then continue; fi
     ln -s "$(cd "$app/Contents/Resources/$name" && pwd)" "$tmp/$name"
 done
 inputs=()

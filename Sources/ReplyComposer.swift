@@ -71,22 +71,28 @@ struct ReplyComposer: View {
                         .help(ui("Collapse editor", "Thu gọn ô soạn"))
                         .accessibilityLabel(ui("Collapse editor", "Thu gọn ô soạn"))
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         ReplyDraftEditor(model: model, presentation: presentation, opening: opening,
                                          dark: appearance == .dark, translate: { translate() })
                             .frame(minHeight: 48, idealHeight: 48, maxHeight: 56)
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(appearance.border)
-                                .allowsHitTesting(false))
                             .accessibilityLabel(ui("Vietnamese reply", "Câu trả lời tiếng Việt"))
-                        Button(ui("Translate", "Dịch")) { translate() }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color(red: 0.40, green: 0.34, blue: 0.77))
-                            .disabled(model.isBusy || model.isTranslatingDraft || draftIsBlank)
-                        Button(ui("Delete", "Xóa")) {
-                            presentation.editor?.inputContext?.discardMarkedText()
-                            model.clearDraft()
+                        let disabled = model.isBusy || model.isTranslatingDraft || draftIsBlank
+                        Button { translate() } label: {
+                            Image(systemName: "translate")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(MeetingPalette.accent, in: RoundedRectangle(cornerRadius: 7))
                         }
+                        .buttonStyle(.plain)
+                        .disabled(disabled)
+                        .opacity(disabled ? 0.45 : 1)
+                        .accessibilityLabel(ui("Translate", "Dịch"))
+                        .help(ui("Translate (Enter)", "Dịch (Enter)"))
+                        .padding(.trailing, 7)
                     }
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(appearance.border)
+                        .allowsHitTesting(false))
                     if model.draft.needsTarget && model.draftReplyTarget == nil {
                         HStack(spacing: 8) {
                             Text(ui("Translate to which language?", "Dịch sang ngôn ngữ nào?"))
@@ -218,6 +224,7 @@ private struct ReplyDraftEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? ReplyTextView else { return }
         presentation.editor = editor
         editor.onTranslate = translate
+        editor.onClear = { model.clearDraft() }
         editor.onCollapse = { presentation.collapse() }
         editor.onTextChange = { text in
             if model.draft.text != text { model.draft.text = text }
@@ -241,6 +248,7 @@ private struct ReplyDraftEditor: NSViewRepresentable {
 @MainActor
 final class ReplyTextView: NSTextView {
     var onTranslate: (() -> Void)?
+    var onClear: (() -> Void)?
     var onCollapse: (() -> Void)?
     var onTextChange: ((String) -> Void)?
     var opening: UUID?
@@ -248,6 +256,21 @@ final class ReplyTextView: NSTextView {
     private var focusAllowed: (() -> Bool)?
 
     override var needsPanelToBecomeKey: Bool { true }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let standard = super.menu(for: event)
+        guard !string.isEmpty else { return standard }
+        let menu = standard?.copy() as? NSMenu ?? NSMenu()
+        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+        menu.insertItem(withTitle: ui("Clear draft and translation", "Xóa nháp và bản dịch"),
+                        action: #selector(clearDraft), keyEquivalent: "", at: 0).target = self
+        return menu
+    }
+
+    @objc private func clearDraft() {
+        inputContext?.discardMarkedText()
+        onClear?()
+    }
 
     func requestFocus(ifAllowed: @escaping () -> Bool) {
         focusAllowed = ifAllowed

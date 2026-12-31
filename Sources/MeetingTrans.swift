@@ -211,6 +211,7 @@ private struct MeterView: View {
     var checkingLevel = false
     var speechDetected = false
     var unavailable = false
+    var muted = false
     var deviceName: String?
 
     var body: some View {
@@ -220,6 +221,7 @@ private struct MeterView: View {
             let level = db > -60 ? String(format: "%.1f dBFS", db) : "≤ −60 dBFS"
             let speaking = running && recent && !checkingLevel && !unavailable && speechDetected
             let status: String = {
+                if muted { return ui("Off", "Đã tắt") }
                 if unavailable { return ui("Offline", "Mất nguồn") }
                 if !running { return ui("Inactive", "Chưa thu") }
                 if !recent { return source == .desktop ? ui("Silent", "Im lặng") : ui("Waiting", "Chờ tín hiệu") }
@@ -241,8 +243,8 @@ private struct MeterView: View {
                     }
                     Text(status)
                         .monospacedDigit()
-                        .foregroundStyle(unavailable ? Color.orange : speaking ? tint : .secondary)
-                        .frame(width: 76, alignment: .leading)
+                        .foregroundStyle(muted ? tint : unavailable ? Color.orange : speaking ? tint : .secondary)
+                        .frame(width: 68, alignment: .leading)
                 }
                 .font(.system(size: 12))
                 .fixedSize()
@@ -299,10 +301,6 @@ private struct MainMeetingView: View {
     @State private var pendingDeletion: Meeting?
     @State private var startingPreview = false
     @State private var testingTranslation = false
-    @State private var modelReady = HYModel.installed
-    @State private var download: Task<Void, Never>?
-    @State private var downloadError: String?
-    private var needsModel: Bool { meetings.provider == .hyMT && !modelReady }
     @State private var sampleResult: String?
 
     private var isLivePage: Bool { meetings.selectedMeeting == meetings.activeMeeting }
@@ -329,20 +327,6 @@ private struct MainMeetingView: View {
             VStack(spacing: 0) {
                 MeetingHeader(title: title, subtitle: subtitle, status: headerActions)
                 if isLivePage { liveSetup }
-                if needsModel {
-                    MeetingNotice(message: downloadError ?? (download == nil
-                        ? ui("Offline translation needs HY-MT from Tencent via Hugging Face (1.13 GB). Review the terms before downloading.", "Dịch ngoại tuyến cần tải HY-MT từ Tencent qua Hugging Face (1,13 GB). Xem điều khoản trước khi tải.")
-                        : ui("Downloading and verifying HY-MT (1.13 GB)…", "Đang tải và kiểm tra HY-MT (1,13 GB)…"))) {
-                        if let download {
-                            ProgressView().controlSize(.small)
-                            Button(ui("Cancel", "Hủy")) { download.cancel() }
-                        } else {
-                            Link(ui("Terms", "Điều khoản"), destination: HYModel.license)
-                            Button(ui("Download HY-MT", "Tải HY-MT")) { downloadModel() }
-                            Button(ui("Transcribe only", "Chỉ chép lời")) { meetings.selectProvider(.off) }
-                        }
-                    }.padding(.horizontal, 30)
-                }
                 notices
                 firstReplyTarget
                 if let meeting = meetings.showing {
@@ -409,6 +393,10 @@ private struct MainMeetingView: View {
     private var headerActions: some View {
         HStack(spacing: 8) {
             sessionStatus
+            if let meeting = meetings.showing {
+                TranscriptExportButton(meeting: meeting, isLive: meeting.id == meetings.activeMeeting)
+                    .disabled(meetings.isShuttingDown || meeting.state == .deleting)
+            }
             if hasLiveMeeting {
                 Button(action: showFloating) {
                     Label(ui("Float", "Mở nổi"), systemImage: "macwindow.on.rectangle")
@@ -449,6 +437,8 @@ private struct MainMeetingView: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let status: MeetingSessionStatus = if let meeting = meetings.showing, !isLivePage {
                 .neutral(meeting.archivedDuration.map(meetingClock) ?? ui("History", "Lịch sử"))
+            } else if meetings.phase == .recording && meetings.allSourcesMuted {
+                .neutral(ui("Audio off", "Đã tắt thu âm") + "  " + meetingClock(meetings.elapsedSeconds))
             } else if meetings.phase == .recording {
                 .recording(meetings.elapsedSeconds)
             } else if startingPreview {
@@ -483,77 +473,81 @@ private struct MainMeetingView: View {
                         .font(.system(size: 12)).foregroundStyle(MeetingPalette.muted)
                 }
             }
-            HStack(spacing: 8) {
-                if meetings.mode.needsAppAudio {
-                    compactMeter(meetings.mode.desktopLabel,
-                                 source: .desktop, tint: MeetingPalette.accent, stats: capture.stats.desktop)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    sourceMeters
+                    Spacer(minLength: 0)
+                    CaptionPicker(model: meetings)
+                    translationMenu
                 }
-                compactMeter(ui("Mic", "Micro"), source: .microphone, tint: MeetingPalette.reply,
-                             stats: capture.stats.microphone)
-                    .accessibilityHint(capture.microphoneName)
-                Toggle(isOn: $meetings.denoiseMicrophone) {
-                    Label(ui("Mic filter", "Lọc mic"), systemImage: meetings.denoiseMicrophone ? "checkmark.circle.fill" : "circle")
+                VStack(alignment: .leading, spacing: 8) {
+                    sourceMeters
+                    HStack(spacing: 8) {
+                        CaptionPicker(model: meetings)
+                        translationMenu
+                    }
                 }
-                .toggleStyle(.button)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel(ui("Microphone noise reduction", "Khử nhiễu mic"))
-                .help(meetings.denoiseMicrophone ? ui("Microphone noise reduction is on. Click to turn off.", "Đang khử nhiễu mic · Bấm để tắt") : ui("Enable microphone noise reduction", "Bật khử nhiễu mic"))
-                Spacer(minLength: 0)
-                CaptionPicker(model: meetings)
-                translationMenu.layoutPriority(1)
             }
         }
         .padding(.horizontal, 30)
         .padding(.bottom, 6)
     }
 
+    private var sourceMeters: some View {
+        HStack(spacing: 8) {
+            if meetings.mode.needsAppAudio {
+                compactMeter(meetings.mode.desktopLabel,
+                             source: .desktop, tint: MeetingPalette.accent, stats: capture.stats.desktop)
+            }
+            compactMeter(ui("Mic", "Micro"), source: .microphone, tint: MeetingPalette.reply,
+                         stats: capture.stats.microphone)
+                .accessibilityHint(capture.microphoneName)
+            Toggle(isOn: $meetings.denoiseMicrophone) {
+                Label(ui("Mic filter", "Lọc mic"), systemImage: meetings.denoiseMicrophone ? "checkmark.circle.fill" : "circle")
+            }
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityLabel(ui("Microphone noise reduction", "Khử nhiễu mic"))
+            .help(meetings.denoiseMicrophone ? ui("Microphone noise reduction is on. Click to turn off.", "Đang khử nhiễu mic · Bấm để tắt") : ui("Enable microphone noise reduction", "Bật khử nhiễu mic"))
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
     private func compactMeter(_ title: String, source: AudioSource, tint: Color, stats: SourceStats) -> some View {
-        MeterView(title: title, tint: tint, stats: stats,
-                  running: capture.phase == .running && !capture.missingSources.contains(source), detailed: false,
-                  source: source, checkingLevel: capture.isPreview,
-                  speechDetected: meetings.speakingSources.contains(source),
-                  unavailable: capture.phase == .running && capture.missingSources.contains(source),
-                  deviceName: source == .microphone ? capture.microphoneName : capture.selectedApp?.title)
+        let muted = meetings.mutedSources.contains(source)
+        let color = muted ? MeetingPalette.color(0xb83d50) : tint
+        let offline = !muted && capture.phase == .running && capture.missingSources.contains(source)
+        let device = source == .microphone ? capture.microphoneName : capture.selectedApp?.title
+        let meter = MeterView(title: title, tint: color, stats: stats,
+                              running: capture.phase == .running && !muted && !offline, detailed: false,
+                              source: source, checkingLevel: capture.isPreview,
+                              speechDetected: meetings.speakingSources.contains(source),
+                              unavailable: offline, muted: muted, deviceName: device)
+        if hasLiveMeeting {
+            Button { meetings.toggleSource(source) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: meetings.captureIcon(source))
+                        .foregroundStyle(color).frame(width: 17)
+                    meter
+                }
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!meetings.canControlCapture)
+            .accessibilityLabel(meetings.captureAction(source))
+            .accessibilityValue(muted ? ui("Off", "Đã tắt") : ui("On", "Đang bật"))
+            .help([meetings.captureAction(source), device, "Meeting Trans"].compactMap { $0 }.joined(separator: " · "))
+        } else {
+            meter
+        }
     }
 
     private var translationMenu: some View {
-        let label = meetings.provider.title
-        return Menu {
-            TranslationOptions(model: meetings)
-            if meetings.translationEnabled {
-                Button(ui("Translate a sample", "Dịch thử một câu")) { testTranslation() }.disabled(testingTranslation || needsModel)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "slider.horizontal.3")
-                Text(meetings.provider == .hyMT ? "HY-MT" : meetings.provider == .free ? "Google" :
-                     ui("Translation off", "Tắt dịch"))
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(MeetingPalette.original)
-            .padding(.horizontal, 9).frame(height: 28)
-            .background(MeetingPalette.muted.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(ui("Translator · \(label)", "Bộ dịch · \(label)"))
-        .accessibilityLabel(ui("Translator · \(label)", "Bộ dịch · \(label)"))
-    }
-
-    private func downloadModel() {
-        guard download == nil else { return }
-        downloadError = nil
-        download = Task {
-            defer { download = nil }
-            do {
-                try await HYModel.download()
-                modelReady = HYModel.installed
-            } catch {
-                if !Task.isCancelled { downloadError = ui("Cannot download HY-MT. ", "Không tải được HY-MT. ") + error.localizedDescription }
-            }
-        }
+        TranslationProviderButton(model: meetings, testing: testingTranslation, test: testTranslation)
     }
 
     private func testTranslation() {
@@ -590,7 +584,7 @@ private struct MainMeetingView: View {
                 permissionMenu
             }
         }
-        if isLivePage && capture.requiresReselection {
+        if isLivePage && capture.requiresReselection && !meetings.mutedSources.contains(.desktop) {
             MeetingNotice(message: ui("Reselect the process to resume app audio.", "Chọn lại tiến trình để tiếp tục thu tiếng ứng dụng.")) {
                 CaptureReselectionMenu(capture: capture)
             }
@@ -627,7 +621,7 @@ private struct MainMeetingView: View {
                 permissionMenu
                 if meetings.translationEnabled {
                     Button(testingTranslation ? ui("Translating…", "Đang dịch…") : ui("Test translation", "Dịch thử")) { testTranslation() }
-                        .disabled(testingTranslation || needsModel)
+                        .disabled(testingTranslation)
                 }
                 Button(capture.isPreview ? ui("End check", "Kết thúc thử") : ui("Check audio", "Thử mức âm")) {
                     Task { await togglePreview() }
@@ -652,7 +646,7 @@ private struct MainMeetingView: View {
                 Button(action: start) { Label(ui("Start", "Bắt đầu"), systemImage: "play.fill") }
                     .buttonStyle(MeetingButtonStyle(tone: .primary))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(needsModel || (!canStart && !(capture.isPreview && capture.phase == .running && !meetings.isShuttingDown)))
+                    .disabled(!canStart && !(capture.isPreview && capture.phase == .running && !meetings.isShuttingDown))
             }
         } else if let meeting = meetings.showing {
             translationMenu

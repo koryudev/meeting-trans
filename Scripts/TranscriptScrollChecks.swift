@@ -120,7 +120,8 @@ struct TranscriptScrollChecks {
         guard let host = controller.panel?.contentView else { throw Failure("Missing panel") }
         host.layoutSubtreeIfNeeded()
         try await settle()
-        let text = String(repeating: "Chúng ta sẽ gửi báo cáo vào thứ Sáu. ", count: 10)
+        // The taller conversation panel needs more text to actually overflow on macOS.
+        let text = String(repeating: "Chúng ta sẽ gửi báo cáo vào thứ Sáu. ", count: 20)
         let second = Segment(source: .desktop, start: 3, end: 4, text: "Report", language: .english,
                              translation: text, translationState: .translated)
         model.ingest(TranscriptBatch(segments: [second], pendingStarts: [:]), meetingID: meeting.id)

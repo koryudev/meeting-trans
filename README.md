@@ -17,7 +17,7 @@ Meeting Trans keeps the original words above each Vietnamese translation. Type y
 
 [Download for Apple Silicon](https://github.com/koryudev/meeting-trans/releases/latest) · macOS 15 or later
 
-Open the DMG and drag Meeting Trans to Applications. The app is ad-hoc signed and has not been notarized by Apple. On first launch, choose **Tải HY-MT** for a one-time 1.13 GB download from Tencent on Hugging Face, or **Chỉ chép lời** for local transcription only. Review the [model terms](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) before downloading. Tencent is not affiliated with or endorsing this independent project.
+Open the DMG and drag Meeting Trans to Applications. The app is ad-hoc signed and has not been notarized by Apple. You can start transcribing immediately. For offline translation, open the translator picker and hover over the download icon for details. Click **Download HY-MT** for a one-time 1.13 GB download from Tencent on Hugging Face. Review the [model terms](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/main/License.txt) before downloading. Tencent is not affiliated with or endorsing this independent project.
 
 ### Build from source
 
@@ -31,6 +31,8 @@ open "build/Meeting Trans.app"
 ```
 
 The first build downloads the speech models, the 1.13 GB translation model and its runtime. Once built, you can disconnect from the internet. No API key is needed for local translation.
+
+The macOS build includes the [BKAI Gipformer INT8 model](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs) and [Rust engine](https://github.com/bkai-research/bkai-gipformer-rs) under CC BY-NC 4.0 for research and non-commercial use only. The model is based on GipFormer 1.5 by G-Group AI Lab. See `Contents/Resources/Gipformer/NOTICE` for attribution. To omit both, use `MEETING_GIPFORMER=0` and a fresh `MEETING_APP_PATH` when building.
 
 To try a sentence without opening the microphone, click **Dịch thử**. The interface is in Vietnamese.
 
@@ -46,13 +48,21 @@ The macOS source build after v0.3.0 defaults to English. Use the globe in the si
 
 Get permission to record. Grant microphone access and, for online meetings, system audio access when macOS asks. Click **Bắt đầu** to start and **Dừng** to finish.
 
-**Auto → EN + VI** lets you select one or more caption languages. **Lọc mic** reduces microphone noise before recording and transcription. App and system audio stay unfiltered. If a selected app closes, Meeting Trans never switches to system audio automatically.
+Click the **Mic**, **App** or **System** meter during a meeting to stop recording and transcribing that source. Click again to turn it back on. The floating window has the same controls under **…**. These settings only affect Meeting Trans. To mute yourself for other participants, use your calling app. The clock keeps running even with all inputs off. Your choices survive pause and resume and reset when the meeting ends.
 
-**Mở nổi** hides the main window and puts the captions above your meeting window. Switch between a subtitle strip and a conversation view. Scroll up to reread a line, then use the down arrow to catch up.
+Under **Source language**, set the app or system audio and the microphone independently. Each starts on **Auto** and remembers your choice across launches. Selecting **VI** for **Mic** during an automatic turn applies Vietnamese to the current utterance and leaves completed lines intact. **Translate to** controls which translations appear. **Mic · VI → EN** means the microphone recognized Vietnamese and the translation is English.
+
+**Mic filter** reduces microphone noise before recording and transcription. App and system audio stay unfiltered. If a selected app closes, Meeting Trans never switches to system audio automatically.
+
+For Vietnamese speech, TinyASR shows live words while Gipformer processes the same audio locally. Each input gets one final line, preferring Gipformer when available. Its output is lowercase without punctuation. If it times out or returns no words, the app keeps TinyASR's text. This applies when you select **VI** or when Auto detects Vietnamese.
+
+**Mở nổi** hides the main window and puts the captions above your meeting window. Scroll up in **Chat** to reread a line. If you switch to **Strip** and back, the conversation keeps your place as new captions arrive. Use the down arrow or **Back to live** to catch up.
 
 <p align="center"><img src="docs/subtitles.png" width="680" alt="A Vietnamese sentence translated into English in the floating subtitle strip."></p>
 
-**Soạn câu trả lời** translates a typed draft into the last language you heard from the other side. You can also pick Japanese, English, Chinese or Korean yourself. You decide what to send. Spoken replies are recorded like any other speech.
+In **Draft reply**, press **Enter** or click the translate icon at the right of the editor to translate your draft. The app uses the last language you heard from the other side. You can also pick Japanese, English, Chinese or Korean yourself. Right-click the editor and select **Clear draft and translation** to discard both. You decide what to send. Spoken replies are recorded like any other speech.
+
+Click **Export TXT** at the top of a live meeting or a meeting in **History**. Choose a location and click **Save**. The UTF-8 file includes timestamps, audio sources, original text and available translations. Uncheck **Include translations** to save only the original text. During a meeting, the export includes lines finalized at the time you clicked **Export TXT**. Draft replies and audio stay out of the file.
 
 ## What stays on your Mac?
 

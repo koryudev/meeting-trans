@@ -149,6 +149,7 @@ final class CaptureModel: ObservableObject {
     private var gapBoundaries = CaptureGapBoundaries()
     private var onGap: ((CaptureGapEvent) -> Void)?
     private var sourceNotices: [AudioSource: String] = [:]
+    private var mutedSources: Set<AudioSource> = []
     private var knownPeers: [AppChoice] = []
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
@@ -295,13 +296,16 @@ final class CaptureModel: ObservableObject {
     }
 
     func startAudioOnly(diagnostic: Bool = false, microphoneOnly: Bool = false,
-                        preview: Bool = false, speech: ((PCMChunk) -> Void)? = nil,
+                        preview: Bool = false, mutedSources: Set<AudioSource> = [],
+                        speech: ((PCMChunk) -> Void)? = nil,
                         onGap: ((CaptureGapEvent) -> Void)? = nil) async {
         guard canChoose, !diagnostic || isTestMode else { return }
         let micOnly = diagnostic || microphoneOnly
         let systemAudio = !micOnly && mode == .system
         let target = micOnly || systemAudio ? nil : selectedApp
-        guard micOnly || systemAudio || (target != nil && (isTestMode || target?.supports(mode) == true)) else {
+        let receiveDesktop = !micOnly && !mutedSources.contains(.desktop)
+        let receiveMic = !mutedSources.contains(.microphone)
+        guard !receiveDesktop || systemAudio || (target != nil && (isTestMode || target?.supports(mode) == true)) else {
             notice = ui("Choose a running app before starting.", "Chọn một ứng dụng đang chạy trước khi bắt đầu.")
             return
         }
@@ -309,16 +313,16 @@ final class CaptureModel: ObservableObject {
         notice = nil
         stats = CaptureStats()
         attempt += 1
-        guard await microphoneAllowed() else {
+        if receiveMic, await !microphoneAllowed() {
             phase = .stopped
             notice = ui("Grant microphone access in Permissions and try again.", "Cho phép Meeting Trans trong Cài đặt quyền → Micro, rồi thử lại.")
             return
         }
         let metrics = AudioMetrics(testTones: isTestMode, speech: preview ? nil : speech)
         do {
-            if systemAudio {
+            if receiveDesktop && systemAudio {
                 try openSystemAudio(metrics: metrics)
-            } else if let target {
+            } else if receiveDesktop, let target {
                 guard isRunning(target) else {
                     refresh()
                     throw CaptureIssue(ui("The app process changed. Select the app again.", "Ứng dụng đã chọn đã đổi tiến trình. Hãy chọn lại ứng dụng."))
@@ -326,7 +330,8 @@ final class CaptureModel: ObservableObject {
                 try openDesktop(for: target, metrics: metrics)
                 rememberPeers(of: target)
             }
-            try openMicrophone(metrics: metrics)
+            if receiveMic { try openMicrophone(metrics: metrics) }
+            self.mutedSources = mutedSources
             self.metrics = metrics
             self.onGap = preview ? nil : onGap
             self.isPreview = preview
@@ -433,6 +438,51 @@ final class CaptureModel: ObservableObject {
         }
     }
 
+    func setMuted(_ muted: Bool, source: AudioSource) {
+        guard phase == .running, !isPreview, stream == nil, let metrics,
+              source == .microphone || !micOnly, mutedSources.contains(source) != muted else { return }
+        let now = AudioHostClock.now()
+        if muted {
+            mutedSources.insert(source)
+            if source == .microphone {
+                closeMicrophone()
+            } else {
+                desktopTap?.stop()
+                desktopTap = nil
+            }
+            // Close any actual device failure before the intentional silence.
+            let snapshot = metrics.snapshot()
+            let events = gapBoundaries.stop(source, stats: source == .microphone ? snapshot.microphone : snapshot.desktop,
+                                            openedAt: source == .microphone ? microphoneOpenedAt : desktopOpenedAt, now: now)
+            for event in events { emitGap(event) }
+            setSourceNotice(source, nil)
+            metrics.clearInput(source)
+        } else {
+            mutedSources.remove(source)
+            if source == .microphone {
+                do { try openMicrophone(metrics: metrics) }
+                catch {
+                    let events = gapBoundaries.lose(.microphone, reason: .microphoneUnavailable,
+                                                    stats: metrics.snapshot().microphone, openedAt: now, now: now)
+                    for event in events { emitGap(event) }
+                    setSourceNotice(.microphone, describe(error))
+                }
+            } else {
+                checkDesktop(metrics: metrics, now: now)
+                if desktopTap == nil && !missingSources.contains(.desktop) {
+                    let events = gapBoundaries.lose(.desktop, reason: .tapUnavailable,
+                                                    stats: metrics.snapshot().desktop, openedAt: now, now: now)
+                    for event in events { emitGap(event) }
+                    if sourceNotices[.desktop] == nil {
+                        setSourceNotice(.desktop, ui("App unavailable. Pause to choose another app.",
+                                                     "Ứng dụng không khả dụng. Tạm dừng để chọn ứng dụng khác."))
+                    }
+                }
+            }
+        }
+        stats = metrics.snapshot()
+    }
+
     private func monitor() {
         phase = .running
         refreshTask = Task { [weak self] in
@@ -453,8 +503,8 @@ final class CaptureModel: ObservableObject {
                 let now = AudioHostClock.now()
                 guard now >= nextHealthCheck else { continue }
                 nextHealthCheck = now + 1
-                self.checkDesktop(metrics: metrics, now: now)
-                self.checkMicrophone(metrics: metrics, now: now)
+                if !self.mutedSources.contains(.desktop) { self.checkDesktop(metrics: metrics, now: now) }
+                if !self.mutedSources.contains(.microphone) { self.checkMicrophone(metrics: metrics, now: now) }
                 self.stats = metrics.snapshot()
             }
         }
@@ -513,7 +563,7 @@ final class CaptureModel: ObservableObject {
                 if requiresReselection || (!candidates.isEmpty && replacement == nil) {
                     requiresReselection = true
                     if reconnectChoices != candidates { reconnectChoices = candidates }
-                    setSourceNotice(.desktop, ui("Reselect \(target.name). The microphone will keep recording if available.", "Chọn lại tiến trình của \(target.name). Micro tiếp tục thu nếu khả dụng."))
+                    setSourceNotice(.desktop, ui("Reselect \(target.name).", "Chọn lại tiến trình của \(target.name)."))
                     return
                 }
                 guard let unique = replacement else { return }
@@ -524,7 +574,7 @@ final class CaptureModel: ObservableObject {
             updateActiveSelection(candidate)
         } catch {
             loseDesktop(.tapUnavailable, metrics: metrics)
-            setSourceNotice(.desktop, ui("\(describe(error)) The microphone will keep recording if available.", "\(describe(error)) Micro tiếp tục thu nếu khả dụng."))
+            setSourceNotice(.desktop, describe(error))
         }
     }
 
@@ -536,7 +586,7 @@ final class CaptureModel: ObservableObject {
     }
 
     func reconnect(to choice: AppChoice) {
-        guard phase == .running, requiresReselection, let target = activeTarget,
+        guard phase == .running, !mutedSources.contains(.desktop), requiresReselection, let target = activeTarget,
               choice.isSameInstallation(as: target), isRunning(choice) else { return }
         requiresReselection = false
         reconnectChoices = []
@@ -558,7 +608,7 @@ final class CaptureModel: ObservableObject {
         desktopTap = nil
         for event in events { emitGap(event) }
         metrics.beginInput(.desktop)
-        setSourceNotice(.desktop, mode == .system ? ui("Reconnecting system audio.", "Đang kết nối lại âm thanh hệ thống.") : ui("Reconnecting app audio. The microphone will keep recording if available.", "Đang kết nối lại tiếng ứng dụng đã chọn. Micro tiếp tục thu nếu khả dụng."))
+        setSourceNotice(.desktop, mode == .system ? ui("Reconnecting system audio.", "Đang kết nối lại âm thanh hệ thống.") : ui("Reconnecting app audio.", "Đang kết nối lại tiếng ứng dụng đã chọn."))
     }
 
     private func checkMicrophone(metrics: AudioMetrics, now: TimeInterval) {
@@ -695,6 +745,7 @@ final class CaptureModel: ObservableObject {
         }
         startedAt = nil
         activeTarget = nil
+        mutedSources = []
         knownPeers = []
         requiresReselection = false
         reconnectChoices = []

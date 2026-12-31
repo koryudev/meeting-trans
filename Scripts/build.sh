@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="${MEETING_APP_PATH:-build/Meeting Trans.app}"
+if ! command -v cargo >/dev/null && [[ -x build/toolchain/cargo/bin/cargo ]]; then
+    export RUSTUP_HOME="$PWD/build/toolchain/rustup" CARGO_HOME="$PWD/build/toolchain/cargo"
+    export PATH="$CARGO_HOME/bin:$PATH"
+fi
 tiny="$PWD/build/tinyasr"
 if [[ ! -s "$tiny/upstream/target/release/libtinyasr.a" || ! -s "$tiny/models/ja.tzf" ||
       ! -s "$tiny/models/en-es-it-pt.tzf" || ! -s "$tiny/models/vi.tzf" || ! -s "$tiny/models/zh.tzf" || ! -s "$tiny/models/ko.tzf" || ! -s "$tiny/models/silero_vad.onnx" ||
@@ -22,9 +26,15 @@ mkdir "$iconset/MeetingTrans.iconset"
 xcrun swift Scripts/AppIcon.swift "$iconset/MeetingTrans.iconset"
 iconutil -c icns "$iconset/MeetingTrans.iconset" -o "$app/Contents/Resources/MeetingTrans.icns"
 ./Scripts/prepare-hymt.sh "$app/Contents/Resources/HYMT"
+if [[ "${MEETING_GIPFORMER:-1}" == 1 ]]; then
+    ./Scripts/prepare-gipformer.sh "$app/Contents/Resources/Gipformer"
+elif [[ -e "$app/Contents/Resources/Gipformer" ]]; then
+    echo "Use a fresh bundle path to build without Gipformer." >&2
+    exit 1
+fi
 cp Info.plist "$app/Contents/Info.plist"
 arch="$(uname -m)"
-xcrun swiftc -j 4 -O -I Sources/CWebTranslation -target "${arch}-apple-macosx15.0" -I "$tiny/module" Sources/*.swift \
+xcrun swiftc -j "${SWIFT_JOBS:-4}" -O -I Sources/CWebTranslation -target "${arch}-apple-macosx15.0" -I "$tiny/module" Sources/*.swift \
     "$tiny/upstream/target/release/libtinyasr.a" -lsqlite3 \
     -o "$app/Contents/MacOS/MeetingTrans"
 codesign --force --sign - "$app"

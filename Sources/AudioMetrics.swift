@@ -218,6 +218,13 @@ final class AudioMetrics: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func snapshot() -> CaptureStats { queue.sync { stats } }
 
+    func clearInput(_ source: AudioSource) {
+        queue.sync {
+            if source == .desktop { stats.desktop = SourceStats() }
+            else { stats.microphone = SourceStats() }
+        }
+    }
+
     func beginInput(_ source: AudioSource) {
         queue.sync {
             let key = source == .desktop ? \CaptureStats.desktop : \CaptureStats.microphone

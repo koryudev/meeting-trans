@@ -40,6 +40,7 @@ final class SessionAudioInput: @unchecked Sendable {
         let id: UUID
         let start: Double
         let clock: SessionClock
+        var sourceStarts: [AudioSource: Double]
         var end: Double?
     }
 
@@ -67,8 +68,22 @@ final class SessionAudioInput: @unchecked Sendable {
         self.deliver = deliver
     }
 
-    func open(id: UUID, at time: Double, clock: SessionClock) {
-        lock.withLock { epoch = Epoch(id: id, start: max(time, lastSampleEnd), clock: clock) }
+    func open(id: UUID, at time: Double, clock: SessionClock, mutedSources: Set<AudioSource> = []) {
+        lock.withLock {
+            let start = max(time, lastSampleEnd)
+            let sources = AudioSource.allCases.filter { !mutedSources.contains($0) }
+            epoch = Epoch(id: id, start: start, clock: clock,
+                          sourceStarts: Dictionary(uniqueKeysWithValues: sources.map { ($0, start) }))
+        }
+    }
+
+    /// Reject queued callbacks while muted and trim delayed buffers across the unmute boundary.
+    func setMuted(_ muted: Bool, source: AudioSource, at time: Double) {
+        lock.withLock {
+            guard let start = epoch?.start else { return }
+            epoch?.sourceStarts[source] = muted ? nil : max(time, start)
+            if source == .microphone { microphone = nil }
+        }
     }
 
     /// Let a buffer already admitted before the button press end on its last sample.
@@ -84,12 +99,12 @@ final class SessionAudioInput: @unchecked Sendable {
 
     func receive(_ chunk: PCMChunk, epochID: UUID) {
         lock.withLock {
-            guard let epoch, epoch.id == epochID, chunk.pts.isFinite,
+            guard let epoch, epoch.id == epochID, let start = epoch.sourceStarts[chunk.source], chunk.pts.isFinite,
                   chunk.rate >= 8_000, chunk.rate <= 384_000, !chunk.samples.isEmpty else { return }
-            let framesBeforeStart = max(0, ((epoch.start - chunk.pts) * chunk.rate).rounded(.up))
+            let framesBeforeStart = max(0, ((start - chunk.pts) * chunk.rate).rounded(.up))
             guard framesBeforeStart < Double(chunk.samples.count) else { return }
             let first = Int(framesBeforeStart)
-            let pts = max(epoch.start, chunk.pts + Double(first) / chunk.rate)
+            let pts = max(start, chunk.pts + Double(first) / chunk.rate)
             var last = chunk.samples.count
             if let end = epoch.end {
                 let frames = ((end - pts) * chunk.rate).rounded(.down)

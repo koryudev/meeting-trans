@@ -17,10 +17,13 @@ func floatingSubtitle(in turns: [Segment]) -> Segment? {
 }
 
 func transcriptPair(for segment: Segment, in meeting: Meeting) -> String {
+    let source = meeting.language(of: segment)
+    let code = source?.rawValue.uppercased() ?? "?"
     if let outputs = segment.outputs {
-        return (meeting.language(of: segment)?.rawValue.uppercased() ?? "?") + " → " + outputs.map { $0.rawValue.uppercased() }.joined(separator: ", ")
+        let targets = outputs.filter { $0 != source }.map { $0.rawValue.uppercased() }
+        return targets.isEmpty ? code : code + " → " + targets.joined(separator: ", ")
     }
-    return [meeting.language(of: segment)?.rawValue.uppercased() ?? "?",
+    return [code,
      meeting.translationTarget(of: segment)?.rawValue.uppercased()]
         .compactMap { $0 }.joined(separator: " → ")
 }
@@ -39,6 +42,9 @@ struct TranscriptTurn: Identifiable {
 
     func pair(in meeting: Meeting) -> String {
         guard let preview else { return transcriptPair(for: segment, in: meeting) }
+        if preview.language != nil, !preview.languageIsUncertain, segment.outputs != nil {
+            return transcriptPair(for: segment, in: meeting)
+        }
         var source = preview.language?.rawValue.uppercased() ?? "?"
         if preview.language != nil && preview.languageIsUncertain { source += "?" }
         return [source, segment.targetLanguage?.rawValue.uppercased()]
@@ -414,8 +420,6 @@ struct TranscriptBacklogActions: View {
 }
 
 struct TranscriptScroll<Rows: View>: View {
-    private enum Anchor { case liveEdge }
-
     private struct Viewport: Equatable {
         let offset: CGFloat
         let contentHeight: CGFloat
@@ -436,6 +440,7 @@ struct TranscriptScroll<Rows: View>: View {
 
     let isLive: Bool
     let autoScroll: Bool
+    private let isSubtitle: Bool
     var horizontalPadding: CGFloat
     var bottomPadding: CGFloat
     private let readingAnchor: Binding<UUID?>?
@@ -451,9 +456,10 @@ struct TranscriptScroll<Rows: View>: View {
     @State private var scrollPosition: ScrollPosition
 
     init(isLive: Bool, autoScroll: Bool = true, horizontalPadding: CGFloat = 28, bottomPadding: CGFloat = 18,
-         readingAnchor: Binding<UUID?>? = nil, @ViewBuilder rows: () -> Rows) {
+         readingAnchor: Binding<UUID?>? = nil, isSubtitle: Bool = false, @ViewBuilder rows: () -> Rows) {
         self.isLive = isLive
         self.autoScroll = autoScroll
+        self.isSubtitle = isSubtitle
         self.horizontalPadding = horizontalPadding
         self.bottomPadding = bottomPadding
         self.readingAnchor = readingAnchor
@@ -465,103 +471,109 @@ struct TranscriptScroll<Rows: View>: View {
         _scrollPosition = State(initialValue: position)
     }
 
+    @ViewBuilder private var content: some View {
+        if isSubtitle {
+            // Measure the current caption in one pass so an estimated height cannot cancel paging.
+            VStack(alignment: .leading, spacing: 0) { rows }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                rows
+            }
+            .scrollTargetLayout(isEnabled: readingAnchor != nil)
+        }
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    rows
-                    Color.clear.frame(height: 1).id(Anchor.liveEdge).accessibilityHidden(true)
-                }
-                .scrollTargetLayout(isEnabled: readingAnchor != nil)
+        ScrollView {
+            content
                 .padding(.horizontal, horizontalPadding)
                 .padding(.bottom, bottomPadding)
-            }
-            .scrollPosition($scrollPosition, anchor: .top)
-            .defaultScrollAnchor(isLive && autoScroll ? .bottom : .top, for: .initialOffset)
-            // Restoring a panel materializes the entire existing history in several passes.
-            // Only page subsequent arrivals, never intermediate estimates of the initial stack.
-            .task {
-                try? await Task.sleep(for: .milliseconds(200))
-                if !Task.isCancelled { readyToPage = true }
-            }
-            .onScrollPhaseChange { _, phase, context in
-                guard isLive else { return }
-                switch phase {
-                case .interacting, .decelerating:
-                    settling?.cancel()
-                    settling = nil
-                    cancelPaging()
-                    interacting = true
-                    updateFollowing(atEnd: Viewport(context.geometry).atEnd)
-                case .idle where interacting:
-                    updateFollowing(atEnd: Viewport(context.geometry).atEnd)
-                    interacting = false
-                default:
-                    break
-                }
-            }
-            .onScrollGeometryChange(for: Viewport.self, of: Viewport.init) { previous, current in
-                guard isLive else { return }
-                if current.layoutChanged(since: previous) || pageHeight == 0 {
-                    pageEnd = current.contentHeight
-                    pageHeight = current.containerHeight
-                    // A wheel jump to the bottom can also change LazyVStack's height estimate.
-                    if !following && current.atEnd && current.offset > previous.offset && !interacting {
-                        updateFollowing(atEnd: true)
-                    }
-                    if autoScroll && following && !interacting {
-                        let growth = current.contentHeight - previous.contentHeight
-                        if readyToPage && previous.containerHeight > 0 && growth > current.containerHeight * 0.8 {
-                            let first = min(previous.offset, previous.contentHeight - current.containerHeight)
-                            advance(from: first, proxy: proxy)
-                        } else if pageAdvance == nil {
-                            scrollToLive(proxy)
-                        }
-                    }
-                } else if let target = pageOffset, current.offset != previous.offset {
-                    if abs(current.offset - target) > 2 {
-                        cancelPaging()
-                        updateFollowing(atEnd: current.atEnd)
-                    }
-                } else if settling == nil, current.offset != previous.offset,
-                          readingAnchor == nil || scrollPosition.isPositionedByUser {
-                    // Wheel or accessibility scrolling can move the view without a gesture phase.
-                    updateFollowing(atEnd: current.atEnd)
-                }
-            }
-            .onChange(of: scrollPosition.viewID(type: UUID.self)) { _, id in
-                if !following, scrollPosition.isPositionedByUser, let id {
-                    readingAnchor?.wrappedValue = id
-                }
-            }
-            .onChange(of: readingAnchor?.wrappedValue) { previous, current in
-                if previous != nil && current == nil && !following { scrollToLive(proxy) }
-            }
-            .onChange(of: autoScroll) { _, enabled in
-                cancelPaging()
+        }
+        .scrollPosition($scrollPosition, anchor: .top)
+        .defaultScrollAnchor(isLive && autoScroll && following ? .bottom : .top, for: .initialOffset)
+        // Restoring a panel materializes the entire existing history in several passes.
+        // Only page subsequent arrivals, never intermediate estimates of the initial stack.
+        .task {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { readyToPage = true }
+        }
+        .onScrollPhaseChange { _, phase, context in
+            guard isLive else { return }
+            switch phase {
+            case .interacting, .decelerating:
                 settling?.cancel()
                 settling = nil
-                if isLive && enabled {
-                    Task { @MainActor in
-                        await Task.yield()
-                        scrollToLive(proxy)
+                cancelPaging()
+                interacting = true
+                updateFollowing(atEnd: Viewport(context.geometry).atEnd)
+            case .idle where interacting:
+                updateFollowing(atEnd: Viewport(context.geometry).atEnd)
+                interacting = false
+            default:
+                break
+            }
+        }
+        .onScrollGeometryChange(for: Viewport.self, of: Viewport.init) { previous, current in
+            guard isLive else { return }
+            if current.layoutChanged(since: previous) || pageHeight == 0 {
+                pageEnd = current.contentHeight
+                pageHeight = current.containerHeight
+                // A wheel jump to the bottom can also change LazyVStack's height estimate.
+                if !following && !previous.atEnd && current.atEnd && current.offset > previous.offset && !interacting {
+                    updateFollowing(atEnd: true)
+                }
+                if autoScroll && following && !interacting {
+                    let growth = current.contentHeight - previous.contentHeight
+                    if readyToPage && previous.containerHeight > 0 && growth > current.containerHeight * 0.8 {
+                        let first = min(previous.offset, previous.contentHeight - current.containerHeight)
+                        advance(from: first)
+                    } else if pageAdvance == nil {
+                        scrollToLive()
                     }
+                }
+            } else if let target = pageOffset, current.offset != previous.offset {
+                if abs(current.offset - target) > 2 {
+                    cancelPaging()
+                    updateFollowing(atEnd: current.atEnd)
+                }
+            } else if settling == nil, current.offset != previous.offset,
+                      readingAnchor == nil || scrollPosition.isPositionedByUser {
+                // Wheel or accessibility scrolling can move the view without a gesture phase.
+                updateFollowing(atEnd: current.atEnd)
+            }
+        }
+        .onChange(of: scrollPosition.viewID(type: UUID.self)) { _, id in
+            if !following, scrollPosition.isPositionedByUser, let id {
+                readingAnchor?.wrappedValue = id
+            }
+        }
+        .onChange(of: readingAnchor?.wrappedValue) { previous, current in
+            if previous != nil && current == nil && !following { scrollToLive() }
+        }
+        .onChange(of: autoScroll) { _, enabled in
+            cancelPaging()
+            settling?.cancel()
+            settling = nil
+            if isLive && enabled {
+                Task { @MainActor in
+                    await Task.yield()
+                    scrollToLive()
                 }
             }
-            .onDisappear { readyToPage = false; cancelPaging(); settling?.cancel(); settling = nil }
-            .padding(.trailing, isLive ? 32 : 0)
-            .overlay(alignment: .bottomTrailing) {
-                if isLive && autoScroll && !following {
-                    Button { scrollToLive(proxy) } label: {
-                        Image(systemName: "arrow.down.circle.fill").font(.system(size: 23))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(MeetingPalette.wave)
-                    .help(ui("Back to live", "Trở về trực tiếp"))
-                    .accessibilityLabel(ui("Back to live", "Trở về trực tiếp"))
-                    .padding(.bottom, 10)
-                    .padding(.trailing, 5)
+        }
+        .onDisappear { readyToPage = false; cancelPaging(); settling?.cancel(); settling = nil }
+        .padding(.trailing, isLive ? 32 : 0)
+        .overlay(alignment: .bottomTrailing) {
+            if isLive && autoScroll && !following {
+                Button { scrollToLive() } label: {
+                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 23))
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(MeetingPalette.wave)
+                .help(ui("Back to live", "Trở về trực tiếp"))
+                .accessibilityLabel(ui("Back to live", "Trở về trực tiếp"))
+                .padding(.bottom, 10)
+                .padding(.trailing, 5)
             }
         }
     }
@@ -573,11 +585,11 @@ struct TranscriptScroll<Rows: View>: View {
     }
 
     // Keep a few lines in common between screens when an entire translation arrives at once.
-    private func advance(from offset: CGFloat, proxy: ScrollViewProxy) {
+    private func advance(from offset: CGFloat) {
         let height = pageHeight
         guard height > 0, pageAdvance == nil else { return }
         let next = max(0, offset + height * 0.72)
-        guard next + height < pageEnd else { scrollToLive(proxy); return }
+        guard next + height < pageEnd else { scrollToLive(); return }
         settling?.cancel()
         settling = nil
         pageOffset = next
@@ -588,7 +600,7 @@ struct TranscriptScroll<Rows: View>: View {
             pageAdvance = nil
             pageOffset = nil
             if following && !interacting {
-                advance(from: next, proxy: proxy)
+                advance(from: next)
             }
         }
     }
@@ -602,11 +614,12 @@ struct TranscriptScroll<Rows: View>: View {
         }
     }
 
-    private func scrollToLive(_ proxy: ScrollViewProxy) {
+    private func scrollToLive() {
         cancelPaging()
         updateFollowing(atEnd: true)
-        proxy.scrollTo(Anchor.liveEdge, anchor: .bottom)
-        // LazyVStack replaces estimated row heights after the first layout pass.
+        // A short spacer at the live edge distorts LazyVStack's estimate of offscreen
+        // turn heights. Target the edge itself so turn IDs remain stable across resizes.
+        scrollPosition.scrollTo(edge: .bottom)
         guard readingAnchor == nil, settling == nil else { return }
         settling = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(80))
