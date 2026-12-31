@@ -1,46 +1,24 @@
-# Python
-backend/.venv/
+/build/
+/Evidence/
+/.superpowers/
+*.app/
+*.sqlite*
+*.m4a
+*.wav
+*.gguf
+*.tzf
+*.onnx
+*.log
+.env*
+*credentials*.json
+*api-key*.json
+
+.DS_Store
 __pycache__/
 *.pyc
-*.egg-info/
-
-# Node
-frontend/node_modules/
-frontend/dist/
-
-# Environment
-.env
-.env.local
-
-# IDE
 .idea/
 .vscode/
-*.swp
-
-# OS
-.DS_Store
-
-# Models cache
-*.pt
-*.bin
-backend/models/
-
-# Tauri build artifacts
-frontend/src-tauri/target/
-frontend/src-tauri/gen/
-frontend/src-tauri/swift-helper/capture-audio
-
-# Local agent/tooling artifacts (do not publish)
 .claude/
 .opencode/
-.repomixignore
 AGENTS.md
 CLAUDE.md
-release-manifest.json
-frontend/src-tauri/Entitlements.plist
-
-# Local planning scratch
-plans/260322-2304-replace-translate-text-nllb/
-plans/reports/brainstorm-260322-2304-replace-translate-text.md
-plans/reports/researcher-260322-2304-ctranslate2-nllb-setup.md
-plans/templates/
