@@ -22,25 +22,36 @@ sealed class Speech : IDisposable
     [DllImport(Lib)] static extern void tinyasr_session_free(nint session);
 
     readonly Dictionary<string,nint> models = new();
+    readonly string[] active;
+    readonly string folder;
+    readonly byte[] vad;
     nint lid;
     static string Decode(byte[] value) => Encoding.UTF8.GetString(value).TrimEnd('\0');
     public Speech(string folder)
     {
         byte[] Read(string name) => File.ReadAllBytes(Path.Combine(folder,name));
+        this.folder=folder;
+        active=SpeechCatalog.Current.Active(folder);
+        if (active.Length==0) throw new InvalidDataException("Hãy tải ngôn ngữ trước khi ghi.");
         var detector = Read("tinylid.bin");
-        var vad = Read("silero_vad.onnx");
+        vad = Read("silero_vad.onnx");
         try {
             lid = tinylid_load(detector,(nuint)detector.Length);
             if (lid == 0 || tinylid_set_vad(lid,vad,(nuint)vad.Length) != 0)
                 throw new InvalidDataException("Không mở được TinyLID hoặc Silero.");
-            foreach (string language in new[]{"ja","en","vi","zh","ko"}) {
-                var data = Read(language == "en" ? "en-es-it-pt.tzf" : language+".tzf");
-                var error = new byte[512];
-                var handle = tinyasr_load(data,(nuint)data.Length,vad,(nuint)vad.Length,error,512);
-                if (handle == 0) throw new InvalidDataException(Decode(error));
-                models.Add(language,handle);
-            }
         } catch { Dispose(); throw; }
+    }
+
+    nint Model(string language)
+    {
+        if (!active.Contains(language)) throw new InvalidDataException("Ngôn ngữ chưa bật.");
+        var file=SpeechCatalog.Current.Language(language).File;
+        if (models.TryGetValue(file,out var loaded)) return loaded;
+        var data=File.ReadAllBytes(Path.Combine(folder,file));
+        var error=new byte[512];
+        var handle=tinyasr_load(data,(nuint)data.Length,vad,(nuint)vad.Length,error,512);
+        if (handle==0) throw new InvalidDataException(Decode(error));
+        return models[file]=handle;
     }
 
     public bool Voiced(float[] samples) => tinylid_speech(lid,samples,(nuint)samples.Length,new float[samples.Length]) > 0;
@@ -48,11 +59,12 @@ sealed class Speech : IDisposable
     public (string Language,string Text)? Recognize(float[] samples,string? forced,Gipformer? vietnamese)
     {
         var output = new byte[32];
-        if (forced==null && tinylid_detect(lid,samples,(nuint)samples.Length,"ja,en,vi,zh,ko",output,32,out _) != 1) return null;
+        if (active.Length==1) forced??=active[0];
+        if (forced==null && tinylid_detect(lid,samples,(nuint)samples.Length,string.Join(",",active),output,32,out _) != 1) return null;
         string language = forced ?? Decode(output);
         var preferred = language == "vi" ? vietnamese?.Start(samples) : null;
         var error = new byte[512];
-        var session = tinyasr_session_new(models[language],language,0,0,1,error,512);
+        var session = tinyasr_session_new(Model(language),language,0,0,1,error,512);
         if (session == 0) throw new InvalidDataException(Decode(error));
         try {
             var text = new StringBuilder();
@@ -64,7 +76,7 @@ sealed class Speech : IDisposable
                     if (type is not ("commit" or "replace")) continue;
                     if (type == "replace") text.Clear();
                     foreach (var word in e.GetProperty("words").EnumerateArray()) {
-                        if (text.Length > 0 && language is not ("ja" or "zh") &&
+                        if (text.Length > 0 && language is not ("ja" or "zh" or "yue") &&
                             !(word.TryGetProperty("join",out var join) && join.ValueKind == JsonValueKind.True)) text.Append(' ');
                         text.Append(word.GetProperty("text").GetString());
                     }

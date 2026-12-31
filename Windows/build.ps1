@@ -25,10 +25,14 @@ Copy-Item "$tiny/LICENSE" "$dist/licenses/TinyASR.txt"
 New-Item "$dist/runtime" -ItemType Directory | Out-Null
 Copy-Item "$work/llama/*.dll","$work/llama/llama-server.exe","$work/llama/LICENSE*" "$dist/runtime"
 & "$dist/runtime/llama-server.exe" --version
+if (Get-ChildItem $dist -Recurse -Include *.tzf,*.onnx,*.gguf,tinylid.bin,tokens.txt) { throw 'Model packaged by mistake' }
+$env:MEETING_TEST_MODELS = "$work/test-models"
 $process = Start-Process "$dist/MeetingTrans.exe" -ArgumentList '--smoke' -WorkingDirectory $dist -PassThru
 if (!$process.WaitForExit(60000)) { $process.Kill(); throw 'Smoke test timed out' }
 if ($process.ExitCode -ne 0) {
     if (Test-Path "$dist/smoke-failure.txt") { Get-Content "$dist/smoke-failure.txt" }
     throw "Smoke test failed ($($process.ExitCode))"
 }
+Remove-Item Env:MEETING_TEST_MODELS
+Remove-Item "$work/test-models" -Recurse
 Write-Host 'Windows startup, Gipformer, pause detection, native DLL, audio conversion and microphone checks passed.'

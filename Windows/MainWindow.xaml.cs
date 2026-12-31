@@ -33,21 +33,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        foreach(var source in new[]{Recording.Mic,Recording.Desktop}) {
-            foreach(var code in new[]{"Auto","EN","VI","JA","ZH","KO"}) {
-                var input=new RadioButton { Content=code, IsChecked=code=="Auto", GroupName=source };
-                input.Checked+=(_,_)=>{
-                    var choice=code=="Auto" ? null : code.ToLowerInvariant();
-                    if (source==Recording.Mic) Spoken=choice;
-                    else DesktopSpoken=choice;
-                    recording?.ChangeLanguage(source,choice);
-                    UpdateTargets();
-                };
-                (source==Recording.Mic ? Inputs : DesktopInputs).Children.Add(input);
-            }
-        }
-        foreach(var code in new[]{"en","vi","ja","zh","ko"}) {
-            var output=new CheckBox {Content=code.ToUpperInvariant(),IsChecked=outputs.Contains(code)};
+        RebuildInputs(SpeechCatalog.Current.Active(LocalData.Models));
+        foreach(var lang in SpeechCatalog.Current.Languages) {
+            string code=lang.Code;
+            if (code!="vi") Target.Items.Add(new ComboBoxItem{Content="Trả lời · "+code.ToUpperInvariant(),Tag=code,ToolTip=lang.Vi});
+            var output=new CheckBox {ToolTip=lang.Vi,Margin=new Thickness(0,4,4,4),Content=code.ToUpperInvariant(),IsChecked=outputs.Contains(code)};
             output.Click+=(_,_)=>{
                 if (output.IsChecked==true) outputs.Add(code);
                 else if (outputs.Count>1) outputs.Remove(code);
@@ -65,9 +55,38 @@ public partial class MainWindow : Window
             Clock.Text=(paused ? "Ⅱ  " : "● REC  ")+recording.Elapsed.ToString(@"hh\:mm\:ss");
             recording.Tick();
         };
-        Translate.IsChecked=File.Exists(Path.Combine(LocalData.Models,LocalData.Model));
+        Translate.IsChecked=LocalData.TranslationReady;
         Download.Visibility=ShowIf(Translate.IsChecked!=true);
-        Status.Text="Sẵn sàng";
+        Status.Text=Inputs.Children.Count==1 ? "Chọn Tải ngôn ngữ để bắt đầu." : "Sẵn sàng";
+    }
+    void RebuildInputs(string[] active)
+    {
+        Inputs.Children.Clear(); DesktopInputs.Children.Clear();
+        if (Spoken!=null && !active.Contains(Spoken)) Spoken=null;
+        if (DesktopSpoken!=null && !active.Contains(DesktopSpoken)) DesktopSpoken=null;
+        foreach(var source in new[]{Recording.Mic,Recording.Desktop}) {
+            foreach(var code in active.Select(c=>c.ToUpperInvariant()).Prepend("Auto")) {
+                var input=new RadioButton { Content=code, ToolTip=code=="Auto" ? "Các tiếng đang bật" : SpeechCatalog.Current.Language(code.ToLowerInvariant()).Vi, IsChecked=code==((source==Recording.Mic ? Spoken : DesktopSpoken)?.ToUpperInvariant() ?? "Auto"), GroupName=source };
+                input.Checked+=(_,_)=>{
+                    var choice=code=="Auto" ? null : code.ToLowerInvariant();
+                    if (source==Recording.Mic) Spoken=choice;
+                    else DesktopSpoken=choice;
+                    recording?.ChangeLanguage(source,choice);
+                    UpdateTargets();
+                };
+                (source==Recording.Mic ? Inputs : DesktopInputs).Children.Add(input);
+            }
+        }
+    }
+    void ManageLanguages(object sender,RoutedEventArgs e)
+    {
+        if (recording!=null || busy) return;
+        new LanguageWindow { Owner=this }.ShowDialog();
+        speech?.Dispose(); speech=null;
+        var active=SpeechCatalog.Current.Active(LocalData.Models);
+        RebuildInputs(active);
+        UpdateTargets();
+        Status.Text=active.Length==0 ? "Chọn Tải ngôn ngữ để bắt đầu." : $"Đã bật {active.Length} ngôn ngữ";
     }
     void RefreshHistory()
     {
@@ -86,7 +105,7 @@ public partial class MainWindow : Window
         var mic=CaptureMic.IsChecked==true ? Spoken?.ToUpperInvariant() ?? "Auto" : "Tắt";
         var pc=CaptureDesktop.IsChecked==true ? DesktopSpoken?.ToUpperInvariant() ?? "Auto" : "Tắt";
         var label=Source.SelectedIndex switch { 0=>mic, 2=>pc, _=>pc+"/"+mic };
-        Pair.Content=label+"  →  "+string.Join(" + ",outputs).ToUpperInvariant()+"  ⌄";
+        Pair.Content=label+"  →  "+(outputs.Count<=3 ? string.Join(" + ",outputs).ToUpperInvariant() : $"{outputs.Count} tiếng")+"  ⌄";
         Pair.ToolTip=$"Âm thanh máy · {pc}     Micro · {mic}";
         MicSettings.Visibility=ShowIf(Source.SelectedIndex!=2);
         DesktopSettings.Visibility=ShowIf(Source.SelectedIndex!=0);
@@ -132,25 +151,22 @@ public partial class MainWindow : Window
         Setup.IsEnabled=New.IsEnabled=History.IsEnabled=!value && recording==null;
         StartStop.IsEnabled=Pause.IsEnabled=Sample.IsEnabled=Target.IsEnabled=!value;
     }
-    async Task<bool> Prepare(bool translate)
+    bool CheckTranslation()
     {
-        if (!LocalData.Ready(translate) && MessageBox.Show(this,
-            translate ? "Tải các model còn thiếu của TinyASR và HY-MT (tổng cộng khoảng 1,35 GB) để dịch ngoại tuyến?"
-                      : "Tải các model TinyASR để chép lời ngoại tuyến?",
-            "Chuẩn bị model",MessageBoxButton.OKCancel)!=MessageBoxResult.OK) return false;
-        await LocalData.Prepare(translate,new Progress<string>(msg=>Status.Text=msg),lifetime.Token);
-        if (translate) Download.Visibility=Visibility.Collapsed;
-        return true;
+        if (LocalData.TranslationReady) return true;
+        Download.Visibility=Visibility.Visible;
+        Status.Text="Bấm Tải HY-MT để dùng bản dịch ngoại tuyến.";
+        return false;
     }
     async void DownloadModel(object sender,RoutedEventArgs e)
     {
         if (busy || recording!=null) return;
         Lock(true);
         try {
-            if (await Prepare(true)) {
-                Translate.IsChecked=true;
-                Status.Text="Đã sẵn sàng dịch ngoại tuyến";
-            }
+            await LocalData.DownloadTranslation(new Progress<string>(msg=>Status.Text=msg),lifetime.Token);
+            Download.Visibility=Visibility.Collapsed;
+            Translate.IsChecked=true;
+            Status.Text="Đã sẵn sàng dịch ngoại tuyến";
         } catch(Exception ex) {Status.Text=ex.Message;}
         finally {Lock(false);}
     }
@@ -159,7 +175,7 @@ public partial class MainWindow : Window
         if (busy) return;
         Lock(true);
         try {
-            if (!await Prepare(true)) return;
+            if (!CheckTranslation()) return;
             Status.Text="Đang nạp HY-MT…";
             var text=await translator.Translate("Can we start the meeting?","vi",lifetime.Token);
             Status.Text="Can we start the meeting?  →  "+text;
@@ -170,9 +186,10 @@ public partial class MainWindow : Window
     {
         if (busy) return;
         if (recording!=null) {await Finish(); return;}
+        if (SpeechCatalog.Current.Active(LocalData.Models).Length==0) {ManageLanguages(sender,e); return;}
+        if (Translate.IsChecked==true && !CheckTranslation()) return;
         Lock(true);
         try {
-            if (!await Prepare(Translate.IsChecked==true)) return;
             Status.Text="Đang nạp TinyASR…";
             speech??=await Task.Run(()=>new Speech(LocalData.Models));
             if (closing || closeRequested) return;
@@ -268,9 +285,9 @@ public partial class MainWindow : Window
         Save();
         if (Translate.IsChecked==true && row.Target!=null && row.Target!=row.Language) Queue(row);
     }
-    string? ReplyTarget(long before=long.MaxValue) => Target.SelectedIndex switch {
-        1=>"ja", 2=>"en", 3=>"zh", 4=>"ko", _=>turns.LastOrDefault(t=>t.Final && t.Start<=before && t.Language!="vi")?.Language
-    };
+    string? ReplyTarget(long before=long.MaxValue) =>
+        (Target.SelectedItem as ComboBoxItem)?.Tag as string ??
+        turns.LastOrDefault(t=>t.Final && t.Start<=before && t.Language!="vi")?.Language;
     void Queue(Turn row)
     {
         pending.RemoveAll(t=>t.IsCompleted);
@@ -357,11 +374,12 @@ public partial class MainWindow : Window
     internal void CheckOverlay()
     {
         Show();
+        RebuildInputs(["en","vi"]);
         Languages.IsOpen=true;
         ((RadioButton)Inputs.Children[1]).IsChecked=true;
         ((RadioButton)DesktopInputs.Children[2]).IsChecked=true;
         if (Spoken!="en" || DesktopSpoken!="vi" || !Languages.IsOpen || !Pair.Content.ToString()!.Contains("VI/EN") ||
-            !Pair.Content.ToString()!.Contains("EN + VI") || Outputs.Children.Count!=5)
+            !Pair.Content.ToString()!.Contains("EN + VI") || Outputs.Children.Count!=SpeechCatalog.Current.Languages.Length)
             throw new Exception("Caption picker failed");
         Languages.IsOpen=false;
         OpenOverlay();

@@ -32,7 +32,8 @@ Get-VerifiedFile "https://github.com/microsoft/onnxruntime/releases/download/v1.
 Expand-Archive "$Work/ort.zip" "$Work/ort"
 Copy-Item "$Work/ort/$ort/lib/*.dll","$Work/ort/$ort/ThirdPartyNotices.txt" $Dest
 Copy-Item "$Work/ort/$ort/LICENSE" "$Dest/ONNXRuntime-LICENSE"
-Get-VerifiedFile "$model/tokens.txt" "$Dest/tokens.txt" f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15
-Get-VerifiedFile "$model/encoder.onnx" "$Dest/encoder.onnx" 1b496ddb5e9a6b25b05820c567a75e54067988fd3925b6fbe69cd94d042ffa29
-Get-VerifiedFile "$model/decoder.onnx" "$Dest/decoder.onnx" ecd49517e26990ed6160a9963d1d86b383b8cf7afc754b6af06e838c1621ee63
-Get-VerifiedFile "$model/joiner.onnx" "$Dest/joiner.onnx" b513b1c6737d8f311cf7eb4b656dc16ee5ea1d1289e054540486e8b3906de0e4
+New-Item "$Work/test-models" -ItemType Directory | Out-Null
+Get-VerifiedFile "$model/tokens.txt" "$Work/test-models/tokens.txt" f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15
+Get-VerifiedFile "$model/encoder.onnx" "$Work/test-models/encoder.onnx" 1b496ddb5e9a6b25b05820c567a75e54067988fd3925b6fbe69cd94d042ffa29
+Get-VerifiedFile "$model/decoder.onnx" "$Work/test-models/decoder.onnx" ecd49517e26990ed6160a9963d1d86b383b8cf7afc754b6af06e838c1621ee63
+Get-VerifiedFile "$model/joiner.onnx" "$Work/test-models/joiner.onnx" b513b1c6737d8f311cf7eb4b656dc16ee5ea1d1289e054540486e8b3906de0e4

@@ -8,13 +8,20 @@ namespace MeetingTrans;
 // thread submits work. A late result can never overwrite a published turn.
 sealed class Gipformer : IDisposable
 {
+    readonly string weights;
+    readonly bool installed;
+    public Gipformer(string? directory=null)
+    {
+        weights=directory ?? LocalData.Models;
+        installed=SpeechCatalog.Gip.All(f=>SpeechCatalog.Current.Present(weights,f));
+    }
     Process? worker;
     Task<string?>? pending;
     long retryAfter;
 
     public Task<string?>? Start(float[] samples)
     {
-        if (pending is { IsCompleted: false } || Environment.TickCount64 < retryAfter ||
+        if (!installed || pending is { IsCompleted: false } || Environment.TickCount64 < retryAfter ||
             samples.Length is < 1600 or > 400000) return null;
         return pending = Task.Run(() => {
             try { return Request(samples); }
@@ -34,6 +41,7 @@ sealed class Gipformer : IDisposable
                 WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true
             };
+            info.ArgumentList.Add(weights);
             info.Environment["ORT_DYLIB_PATH"] = Path.Combine(folder, "onnxruntime.dll");
             worker = Process.Start(info) ?? throw new IOException("Không mở được Gipformer.");
         }

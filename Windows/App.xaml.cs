@@ -95,7 +95,17 @@ static class Checks
         quiet[12600] = 0.5f;
         if (Utterances.ShouldEnd(quiet,12800,12800) || !Utterances.ShouldEnd(quiet,20480,20480))
             throw new Exception("Speech onset guard failed.");
-        using (var model = new Gipformer()) {
+        var testRoot=Environment.GetEnvironmentVariable("MEETING_TEST_MODELS")!;
+        var catalog=SpeechCatalog.Current;
+        if (catalog.Active(testRoot).Length!=0 || catalog.Languages.Length!=34)
+            throw new Exception("Unexpected languages on clean install");
+        foreach(string name in SpeechCatalog.Core.Append(catalog.Language("es").File))
+            File.WriteAllText(Path.Combine(testRoot,name),"fixture");
+        catalog.Select(testRoot,"en",false);
+        catalog.Select(testRoot,"es",true);
+        if (!catalog.Active(testRoot).SequenceEqual(new[]{"es"}) || catalog.Missing(testRoot,catalog.Language("it")).Length!=0)
+            throw new Exception("Shared pack activated unselected languages");
+        using (var model = new Gipformer(testRoot)) {
             var result = model.Start(new float[16000]);
             if (result == null || !result.Wait(10000) || result.Result != "")
                 throw new Exception("Gipformer failed to initialize or returned text on silence.");

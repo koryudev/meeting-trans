@@ -12,7 +12,8 @@ use std::path::PathBuf;
 fn main() -> Result<()> {
     let dir = PathBuf::from(std::env::current_exe()?.parent().unwrap());
     let env = model::environment(&dir)?;
-    let mut recognizer = model::Recognizer::load(&env, &dir, 1, 4)?;
+    let weights = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or(dir);
+    let mut recognizer = model::Recognizer::load(&env, &weights, 1, 4)?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut header = [0; 4];
